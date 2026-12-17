@@ -978,16 +978,21 @@ def evaluate_launcher_shipping_kgl_gaps(
     }
 
 
+_DISCORD_EXPERIMENTAL_WARNING = (
+    'DISCORD EXPERIMENTAL AUDIO SUBSYSTEM: %APPDATA%\\discord\\settings.json has "audioSubsystem": "experimental". '
+    'This setting alone does not establish CPU load or audio jitter. Measure before changing settings: '
+    'A/B test audiodg.exe CPU and audio glitches with Discord fully closed vs idle, then idle vs in a voice call '
+    'on the same device under the same workload. No automatic edits.'
+)
+
+
 def evaluate_discord_audio_posture(
     *,
     settings_path: Optional[Path] = None,
     raw_settings: Optional[Dict[str, Any]] = None,
     discord_running: bool = False,
 ) -> Dict[str, Any]:
-    """
-    Inspect %APPDATA%\\discord\\settings.json read-only for `"audioSubsystem": "experimental"`,
-    which causes continuous audiodg.exe ~5% core CPU burn and WASAPI scheduling jitter.
-    """
+    """Report the configured Discord audio subsystem without inferring runtime performance."""
     exists = False
     parsed: Dict[str, Any] = {}
     read_error: Optional[str] = None
@@ -1013,12 +1018,7 @@ def evaluate_discord_audio_posture(
     raw_sub = parsed.get("audioSubsystem")
     audio_subsystem = str(raw_sub).strip() if raw_sub is not None else None
     experimental_active = (audio_subsystem or "").lower() == "experimental"
-    warning = (
-        'DISCORD EXPERIMENTAL AUDIO SUBSYSTEM: %APPDATA%\\discord\\settings.json has "audioSubsystem": "experimental", '
-        'causing continuous audiodg.exe ~5% core CPU burn and WASAPI audio jitter (switch Discord Audio Subsystem to "standard").'
-        if experimental_active
-        else None
-    )
+    warning = _DISCORD_EXPERIMENTAL_WARNING if experimental_active else None
     res: Dict[str, Any] = {
         "settings_exists": exists,
         "discord_running": bool(discord_running),
@@ -1160,11 +1160,6 @@ def evaluate_anti_pattern_damage(
 
     discord_sub = ap_d.get("discord_audio_subsystem")
     discord_experimental = str(discord_sub or "").strip().lower() == "experimental"
-    if discord_experimental:
-        warnings.append(
-            'DISCORD EXPERIMENTAL AUDIO SUBSYSTEM: %APPDATA%\\discord\\settings.json has "audioSubsystem": "experimental", '
-            'causing continuous audiodg.exe ~5% core CPU burn and WASAPI audio jitter (switch Discord Audio Subsystem to "standard").'
-        )
 
     details = {
         "fth_enabled": fth_enabled,
@@ -2731,6 +2726,8 @@ def format_human_summary(report: Dict[str, Any]) -> str:
         lines.append(f"WARNING    : {w}")
     for nw in net.get("transport_warnings", []):
         lines.append(f"NET WARN   : {nw}")
+    if wl.get("discord", {}).get("warning"):
+        lines.append(f"AUDIO INFO : {wl['discord']['warning']}")
     for aw in report.get("anti_pattern_warnings", []):
         lines.append(f"ANTI-EX    : {aw}")
     return "\n".join(lines)
@@ -3359,6 +3356,10 @@ class _AuditHardwareSelfTests(unittest.TestCase):
             disc_exp = evaluate_discord_audio_posture(settings_path=disc_cfg, discord_running=True)
             self.assertTrue(disc_exp["experimental_audio_subsystem"])
             self.assertIn("audiodg.exe", disc_exp["warning"])
+            self.assertIn("Measure before changing", disc_exp["warning"])
+            self.assertIn("A/B", disc_exp["warning"])
+            self.assertIn("No automatic edits", disc_exp["warning"])
+            self.assertNotRegex(disc_exp["warning"], r"\d%|caus(?:es|ing) continuous")
 
             disc_cfg.write_text('{"audioSubsystem": "standard"}', encoding="utf-8")
             disc_std = evaluate_discord_audio_posture(settings_path=disc_cfg, discord_running=True)
@@ -3374,8 +3375,12 @@ class _AuditHardwareSelfTests(unittest.TestCase):
             cpu_class="symmetric_ryzen",
         )
         self.assertTrue(d_disc["discord_experimental_audio"])
-        self.assertTrue(d_disc["damage_detected"])
-        self.assertTrue(any("audioSubsystem" in w for w in w_disc))
+        self.assertFalse(d_disc["damage_detected"])
+        self.assertIn("audioSubsystem", disc_exp["warning"])
+        self.assertEqual(w_disc, [])
+        stopped = evaluate_discord_audio_posture(raw_settings={"audioSubsystem": "experimental"})
+        self.assertFalse(stopped["discord_running"])
+        self.assertTrue(stopped["experimental_audio_subsystem"])
 
         npcap_net = evaluate_network_posture(
             {

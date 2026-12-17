@@ -620,7 +620,7 @@ function Get-ResidentHookAndPollingAudit {
         }
     }
     if ($discordAudioSub -and $discordAudioSub.ToLowerInvariant() -eq 'experimental') {
-        $findings.Add("Discord settings.json has `"audioSubsystem`": `"experimental`" (Discord running=$discordRunning) -> causes continuous audiodg.exe ~5% core CPU burn and WASAPI audio jitter; switch Discord Audio Subsystem to `"standard`".")
+        $findings.Add("Discord settings.json has `"audioSubsystem`": `"experimental`" (Discord running=$discordRunning). This setting alone does not establish CPU load or audio jitter. Measure before changing settings: A/B test audiodg.exe CPU and audio glitches with Discord fully closed vs idle, then idle vs in a voice call on the same device under the same workload. No automatic edits.")
     }
 
     $affToolsRunning = @(Get-Process -Name 'CPUSetSetter', 'ProcessLasso' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ProcessName -Unique)
