@@ -5,7 +5,7 @@ license: MIT
 metadata:
   icon: memory
   logo: assets/logo.svg
-  version: "1.0.5"
+  version: "1.0.6"
 ---
 
 # SiliconForge (`silicon-forge`)

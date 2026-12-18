@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    SiliconForge Architecture-, Network- & Workload-Aware Windows Optimization Engine (v1.0.5).
+    SiliconForge Architecture-, Network- & Workload-Aware Windows Optimization Engine (v1.0.6).
 
 .DESCRIPTION
     Idempotent, fail-closed, transactional Windows 10/11 optimizer compatible with Windows PowerShell 5.1 and PowerShell 7+.
@@ -1389,7 +1389,7 @@ function Write-ModeSwitcherScript {
     $switcherSource = @'
 <#
 .SYNOPSIS
-    SiliconForge Zero-Reboot PC Mode Switcher (Work / Trading <-> Gaming) v1.0.5.
+    SiliconForge Zero-Reboot PC Mode Switcher (Work / Trading <-> Gaming) v1.0.6.
     Dynamically discovers Ultimate Performance GUID, preserves VBS/HVCI (Riot Vanguard safe),
     Windows Defender RTP, IDLEDISABLE=0 PBO boost, and SSD TRIM.
 #>
@@ -1562,7 +1562,7 @@ function Invoke-ApplyOptimization {
     $manifestFile = Join-Path $TargetDir "state_backup_$ts.json"
     $rollbackFile = Join-Path $TargetDir 'Rollback-SiliconForge.ps1'
 
-    Write-Host "=== SiliconForge Apply Mode v1.0.5 ($($Plan.Profile)) ===" -ForegroundColor Cyan
+    Write-Host "=== SiliconForge Apply Mode v1.0.6 ($($Plan.Profile)) ===" -ForegroundColor Cyan
     Write-Host "  Backup Manifest : $manifestFile"
 
     $restorePointCreated = $false
@@ -1576,7 +1576,7 @@ function Invoke-ApplyOptimization {
 
     $ctx = $Plan.Context
     $manifest = [ordered]@{
-        SchemaVersion        = '1.0.5'
+        SchemaVersion        = '1.0.6'
         Timestamp            = $ts
         Profile              = $Plan.Profile
         CpuClass             = $ctx.CpuClass
@@ -2216,7 +2216,7 @@ function Invoke-ApplyOptimization {
         $selfPath = $PSCommandPath
         $rbContent = @(
             '#Requires -RunAsAdministrator'
-            '<# Auto-generated SiliconForge 1-Click Rollback Wrapper (v1.0.5) #>'
+            '<# Auto-generated SiliconForge 1-Click Rollback Wrapper (v1.0.6) #>'
             'param([string]$ManifestPath = "")'
             'if (-not $ManifestPath) {'
             "    `$ManifestPath = '$manifestFile'"
@@ -2299,7 +2299,7 @@ function Invoke-RollbackOptimization {
         exit 1
     }
 
-    Write-Host '=== SiliconForge Rollback Mode (v1.0.5) ===' -ForegroundColor Cyan
+    Write-Host '=== SiliconForge Rollback Mode (v1.0.6) ===' -ForegroundColor Cyan
     Write-Host "  Restoring from: $resolvedFile"
     $state = Get-Content -LiteralPath $resolvedFile -Raw -Encoding UTF8 | ConvertFrom-Json
     $restartNics = $false
@@ -2513,7 +2513,7 @@ if ($Mode -eq 'DryRun') {
     }
 
     Write-Host '================================================================================' -ForegroundColor Cyan
-    Write-Host '  SILICONFORGE WINDOWS & NETWORK OPTIMIZER v1.0.5 - READ-ONLY DRY RUN' -ForegroundColor Cyan
+    Write-Host '  SILICONFORGE WINDOWS & NETWORK OPTIMIZER v1.0.6 - READ-ONLY DRY RUN' -ForegroundColor Cyan
     Write-Host '================================================================================' -ForegroundColor Cyan
     Write-Host ("  CPU Architecture : {0} [{1}] ({2}C/{3}T, SMT Intact={4})" -f $liveCtx.CpuName, $liveCtx.CpuClass, $liveCtx.Cores, $liveCtx.Logical, $liveCtx.SmtIntact)
     Write-Host ("  Memory & Chassis : {0} GB RAM | Desktop AC={1} | Boot HDD={2} | Bluetooth={3}" -f $liveCtx.RamGB, $liveCtx.IsDesktop, $liveCtx.BootIsHdd, $liveCtx.BluetoothPresent)

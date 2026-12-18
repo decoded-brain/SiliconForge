@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SiliconForge Read-Only Hardware, Topology, Network & Anti-Pattern Reconnaissance CLI (v1.0.5).
+SiliconForge Read-Only Hardware, Topology, Network & Anti-Pattern Reconnaissance CLI (v1.0.6).
 
 Strictly read-only, zero-dependency Python 3 stdlib hardware probe for Windows 10/11.
 Collects CPU architecture, zero-elevation XState AVX-512 enablement & 3D V-Cache 4-pillar
@@ -45,7 +45,7 @@ try:
 except Exception:
     _auto_updater = None  # type: ignore[assignment]
 
-SCHEMA_VERSION = "1.0.5"
+SCHEMA_VERSION = "1.0.6"
 SKILL_UPDATE_CMD = "python scripts/auto_updater.py ensure-latest"
 
 # Win32 XState & ProcessorFeature constants:
@@ -3404,7 +3404,7 @@ class _AuditHardwareSelfTests(unittest.TestCase):
         self.assertTrue(any("INSECURE_NPCAP" in w for w in npcap_net["transport_warnings"]))
 
     def test_schema_version_and_skill_update_probe(self) -> None:
-        self.assertEqual(SCHEMA_VERSION, "1.0.5")
+        self.assertEqual(SCHEMA_VERSION, "1.0.6")
         with tempfile.TemporaryDirectory(prefix="sf_audit_upd_test_") as tmp_str:
             tmp_dir = Path(tmp_str)
             mock_skill = tmp_dir / "silicon-forge"
@@ -3414,7 +3414,7 @@ class _AuditHardwareSelfTests(unittest.TestCase):
                 "name: silicon-forge\n"
                 'description: "SiliconForge test skill"\n'
                 "metadata:\n"
-                '  version: "1.0.5"\n'
+                '  version: "1.0.6"\n'
                 "---\n",
                 encoding="utf-8",
             )
@@ -3436,23 +3436,23 @@ class _AuditHardwareSelfTests(unittest.TestCase):
                     allow_loopback_test=True,
                     current_skill_dir=mock_skill,
                 )
-                self.assertEqual(offline_status["current_version"], "1.0.5")
+                self.assertEqual(offline_status["current_version"], "1.0.6")
                 self.assertFalse(offline_status["update_available"])
                 self.assertTrue(offline_status["offline"])
                 self.assertEqual(offline_status["policy"], "auto")
                 self.assertEqual(offline_status["update_cmd"], "python scripts/auto_updater.py ensure-latest")
 
-                # 2. Fresh TTL cache hit reporting newer v1.0.6 release
+                # 2. Fresh TTL cache hit reporting newer v1.0.7 release
                 cache_path.write_text(
                     json.dumps(
                         {
-                            "schema_version": "1.0.5",
+                            "schema_version": "1.0.6",
                             "api_url": dead_url,
                             "checked_at_epoch": time.time(),
                             "checked_at_utc": "2026-12-15T12:00:00Z",
-                            "tag_name": "v1.0.6",
-                            "latest_version": "1.0.6",
-                            "zipball_url": f"http://127.0.0.1:{closed_port}/zipball/v1.0.6.zip",
+                            "tag_name": "v1.0.7",
+                            "latest_version": "1.0.7",
+                            "zipball_url": f"http://127.0.0.1:{closed_port}/zipball/v1.0.7.zip",
                         }
                     ),
                     encoding="utf-8",
@@ -3464,8 +3464,8 @@ class _AuditHardwareSelfTests(unittest.TestCase):
                     allow_loopback_test=True,
                     current_skill_dir=mock_skill,
                 )
-                self.assertEqual(cached_status["current_version"], "1.0.5")
-                self.assertEqual(cached_status["latest_version"], "1.0.6")
+                self.assertEqual(cached_status["current_version"], "1.0.6")
+                self.assertEqual(cached_status["latest_version"], "1.0.7")
                 self.assertTrue(cached_status["update_available"])
                 self.assertTrue(cached_status["cached"])
                 self.assertFalse(cached_status["offline"])

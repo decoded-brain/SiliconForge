@@ -16,12 +16,12 @@ npx skills add decoded-brain/SiliconForge
 
 **Windows 10 or 11 x64** · Python 3 · PowerShell 5.1 or 7+ · [MIT](./LICENSE)
 
-The command installs from the default branch. This guide covers [v1.0.5](https://github.com/decoded-brain/SiliconForge/tree/v1.0.5). Some operations need administrator privileges. Standalone copies can [update automatically](#updates).
+The command installs from the default branch. This guide covers [v1.0.6](https://github.com/decoded-brain/SiliconForge/tree/v1.0.6). Some operations need administrator privileges. Standalone copies can [update automatically](#updates).
 
 <details>
 <summary>Manual installation, plugin options and optional tools</summary>
 
-For a specific release, open its tag and copy the entire [`skills/silicon-forge` directory](https://github.com/decoded-brain/SiliconForge/tree/v1.0.5/skills/silicon-forge) into the appropriate location below. Check for an existing copy first. The destination should contain `SKILL.md`, `scripts/` and `references/` directly.
+For a specific release, open its tag and copy the entire [`skills/silicon-forge` directory](https://github.com/decoded-brain/SiliconForge/tree/v1.0.6/skills/silicon-forge) into the appropriate location below. Check for an existing copy first. The destination should contain `SKILL.md`, `scripts/` and `references/` directly.
 
 | Agent | Manual skill location | Integration |
 | --- | --- | --- |

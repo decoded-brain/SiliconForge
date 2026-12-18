@@ -1,6 +1,6 @@
 {
   "name": "silicon-forge",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Hardware-aware Windows & Low-Latency Trading/Gaming Network optimization, offline 11-gate UEFI/BIOS profile and REA binary DXE tuning, USB/DPC/TCP input-lag diagnostics, harmful anti-example detection, and crash-resilient CPU, RAM, and GPU overclocking with automated stress-test gates.",
   "author": {
     "name": "decoded-brain",

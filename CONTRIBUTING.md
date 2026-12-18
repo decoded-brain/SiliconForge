@@ -2,7 +2,7 @@
 
 SiliconForge grows through **telemetry-backed, fail-closed hardware engineering** — never cargo-cult registry packs, unverified BIOS rumors, or chip-specific silicon-lottery claims.
 
-To make contributing and staying current effortless for both humans and AI coding agents (**OpenAI Codex**, **Claude Code**, **Google Antigravity**, **Cursor**), **SiliconForge `v1.0.5`** ships a built-in, zero-dependency **Opt-In Self-Improvement & PII-Scrubbing Engine** ([`skills/silicon-forge/scripts/contribute_finding.py`](./skills/silicon-forge/scripts/contribute_finding.py)), a **Fail-Closed Auto-Update & Rollback Engine** ([`skills/silicon-forge/scripts/auto_updater.py`](./skills/silicon-forge/scripts/auto_updater.py)) with dirty-`.git` worktree protection, and automated Windows CI Gatekeeper checks ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)).
+To make contributing and staying current effortless for both humans and AI coding agents (**OpenAI Codex**, **Claude Code**, **Google Antigravity**, **Cursor**), **SiliconForge `v1.0.6`** ships a built-in, zero-dependency **Opt-In Self-Improvement & PII-Scrubbing Engine** ([`skills/silicon-forge/scripts/contribute_finding.py`](./skills/silicon-forge/scripts/contribute_finding.py)), a **Fail-Closed Auto-Update & Rollback Engine** ([`skills/silicon-forge/scripts/auto_updater.py`](./skills/silicon-forge/scripts/auto_updater.py)) with dirty-`.git` worktree protection, and automated Windows CI Gatekeeper checks ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)).
 
 ---
 
@@ -178,4 +178,4 @@ wpr.exe -profiles skills/silicon-forge/assets/UsbMouseDpc.wprp
 Remove-Item -Force "$env:TEMP\mdc_check.exe"
 ```
 
-Ensure **3-way version parity** across `plugin.json` (`"version"`), `.claude-plugin/plugin.json` (`"version"`), and `skills/silicon-forge/SKILL.md` (`metadata.version`, currently `"1.0.5"`), keep `skills/silicon-forge/SKILL.md` under `380` lines with zero `<` or `>` in its frontmatter `description`, and confirm zero `__pycache__` or `.pyc` files exist anywhere in the tree.
+Ensure **3-way version parity** across `plugin.json` (`"version"`), `.claude-plugin/plugin.json` (`"version"`), and `skills/silicon-forge/SKILL.md` (`metadata.version`, currently `"1.0.6"`), keep `skills/silicon-forge/SKILL.md` under `380` lines with zero `<` or `>` in its frontmatter `description`, and confirm zero `__pycache__` or `.pyc` files exist anywhere in the tree.
