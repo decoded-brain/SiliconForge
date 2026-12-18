@@ -1,0 +1,12 @@
+{
+  "$schema": "https://skills.sh/schemas/skills.sh.schema.json",
+  "groupings": [
+    {
+      "title": "PC Optimization, Firmware & Overclocking",
+      "description": "Hardware-aware Windows, low-latency trading and gaming networking, offline UEFI/BIOS analysis, and fail-closed CPU, RAM, and GPU tuning.",
+      "skills": [
+        "silicon-forge"
+      ]
+    }
+  ]
+}

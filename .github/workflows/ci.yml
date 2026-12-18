@@ -253,7 +253,7 @@ jobs:
               }
           }
 
-      - name: "Step 4 — Manifests, 3-Way Version Parity, GFM Links & PII/Token Hygiene Gate"
+      - name: "Step 4 — Manifests, 3-Way Version Parity, Supply-Chain/Snyk, GFM Links & PII Hygiene Gate"
         shell: pwsh
         run: |
           @'
@@ -329,6 +329,66 @@ jobs:
           print(
               f"[PASS] Manifests valid and 3-way version parity verified "
               f"(plugin.json == .claude-plugin/plugin.json == SKILL.md == v{skill_ver})"
+          )
+
+          # 1b. Supply-Chain & Snyk Regression Gate
+          skills_sh_path = root / "skills.sh.json"
+          if not skills_sh_path.is_file():
+              sys.exit("FAIL: skills.sh.json is missing at repository root")
+          try:
+              skills_sh_data = json.loads(skills_sh_path.read_text(encoding="utf-8"))
+          except Exception as exc:
+              sys.exit(f"FAIL: skills.sh.json is not valid JSON: {exc}")
+          if not isinstance(skills_sh_data, dict):
+              sys.exit("FAIL: skills.sh.json root must be a JSON object")
+          groupings = skills_sh_data.get("groupings")
+          if not isinstance(groupings, list) or not groupings:
+              sys.exit("FAIL: skills.sh.json must contain a non-empty 'groupings' array")
+          grouped_skills = [
+              s
+              for grp in groupings
+              if isinstance(grp, dict) and isinstance(grp.get("skills"), list)
+              for s in grp["skills"]
+          ]
+          if "silicon-forge" not in grouped_skills:
+              sys.exit(f"FAIL: skills.sh.json groupings must include 'silicon-forge', got {grouped_skills!r}")
+
+          npx_yes_re = re.compile(r"\bnpx\s+(?:-y|--yes)\b", re.IGNORECASE)
+          skill_binary_exts = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".woff", ".woff2", ".pdf"}
+          npx_violations = []
+          for sf_file in sorted(skill_root.rglob("*")):
+              if not sf_file.is_file() or sf_file.suffix.lower() in skill_binary_exts:
+                  continue
+              sf_text = sf_file.read_text(encoding="utf-8", errors="replace")
+              for m_npx in npx_yes_re.finditer(sf_text):
+                  npx_violations.append(f"{sf_file.relative_to(root)}: forbidden '{m_npx.group(0)}'")
+          if npx_violations:
+              sys.exit("FAIL: Forbidden unpinned 'npx -y' / 'npx --yes' inside skills/silicon-forge/:\n  " + "\n  ".join(npx_violations))
+
+          max_md_bytes = 46000
+          oversized_mds = []
+          skill_md_files = sorted(skill_root.rglob("*.md"))
+          for sf_md in skill_md_files:
+              utf8_size = len(sf_md.read_text(encoding="utf-8").encode("utf-8"))
+              raw_size = sf_md.stat().st_size
+              eff_size = max(utf8_size, raw_size)
+              if eff_size > max_md_bytes:
+                  oversized_mds.append(f"{sf_md.relative_to(root)}: {eff_size} B (cap {max_md_bytes} B)")
+          if oversized_mds:
+              sys.exit("FAIL: Skill Markdown files exceed 46,000 B Snyk truncation guard:\n  " + "\n  ".join(oversized_mds))
+
+          m_phase0 = re.search(r"^##\s+Phase\s+0\b.*?(?=^##\s+|\Z)", skill_md_text, re.MULTILINE | re.DOTALL)
+          if not m_phase0:
+              sys.exit("FAIL: skills/silicon-forge/SKILL.md missing '## Phase 0' section")
+          phase0_body = m_phase0.group(0)
+          if "auto_updater.py check" not in phase0_body:
+              sys.exit("FAIL: SKILL.md Phase 0 must instruct read-only 'auto_updater.py check'")
+          if re.search(r"auto_updater\.py\s+ensure-latest", phase0_body):
+              sys.exit("FAIL: SKILL.md Phase 0 must not instruct session-start 'auto_updater.py ensure-latest' self-overwriting")
+
+          print(
+              f"[PASS] Supply-Chain & Snyk Regression Gate verified "
+              f"(skills.sh.json valid, 0 'npx -y' in skill, {len(skill_md_files)} skill .md files <= {max_md_bytes} B, Phase 0 check-only)"
           )
 
           # 2. GFM relative links & anchor resolution across tracked/staged Markdown files

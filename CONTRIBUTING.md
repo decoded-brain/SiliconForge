@@ -2,7 +2,7 @@
 
 SiliconForge grows through **telemetry-backed, fail-closed hardware engineering** — never cargo-cult registry packs, unverified BIOS rumors, or chip-specific silicon-lottery claims.
 
-To make contributing and staying current effortless for both humans and AI coding agents (**OpenAI Codex**, **Claude Code**, **Google Antigravity**, **Cursor**), **SiliconForge `v1.0.6`** ships a built-in, zero-dependency **Opt-In Self-Improvement & PII-Scrubbing Engine** ([`skills/silicon-forge/scripts/contribute_finding.py`](./skills/silicon-forge/scripts/contribute_finding.py)), a **Fail-Closed Auto-Update & Rollback Engine** ([`skills/silicon-forge/scripts/auto_updater.py`](./skills/silicon-forge/scripts/auto_updater.py)) with dirty-`.git` worktree protection, and automated Windows CI Gatekeeper checks ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)).
+To make contributing and staying current effortless for both humans and AI coding agents (**OpenAI Codex**, **Claude Code**, **Google Antigravity**, **Cursor**), **SiliconForge `v1.0.7`** ships a built-in, zero-dependency **Opt-In Self-Improvement & PII-Scrubbing Engine** ([`skills/silicon-forge/scripts/contribute_finding.py`](./skills/silicon-forge/scripts/contribute_finding.py)), a **Fail-Closed Auto-Update & Rollback Engine** ([`skills/silicon-forge/scripts/auto_updater.py`](./skills/silicon-forge/scripts/auto_updater.py)) with dirty-`.git` worktree protection, and automated Windows CI Gatekeeper checks ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)).
 
 ---
 
@@ -138,17 +138,17 @@ python -B skills/silicon-forge/scripts/contribute_finding.py scrub --input raw_n
 
 Upstream discoveries accepted into SiliconForge ship back to installed coding agents through [`skills/silicon-forge/scripts/auto_updater.py`](./skills/silicon-forge/scripts/auto_updater.py) without risking broken updates or clobbering active contributor branches:
 
-- **6-Hour Cached Release Check & Graceful Offline Fallback:** Queries `https://api.github.com/repos/decoded-brain/SiliconForge/releases/latest` using a lightweight `21600 s` (`6h`) local cache (`%LOCALAPPDATA%\SiliconForge\update_cache.json`). Offline hosts or network timeouts never fail or stall agent execution (`"offline": true`).
-- **Supply-Chain & Staged `--self-test` Gates:** Enforces an `https://` GitHub host allowlist, rejects Zip-Slip path-traversal (`..`, rooted paths, drive letters) and external symlinks during staging extraction, verifies `SKILL.md` frontmatter (`name: silicon-forge`, `< 380` lines, and `metadata.version` matching the release tag), and runs **mandatory staged `--self-test` execution** across every staged Python engine (`scripts/*.py`) before touching any live file.
-- **Multi-Agent Lockstep Sync & Dirty `.git` Worktree Protection:** Synchronizes standalone installed skill directories across **Google Antigravity** (`~/.gemini/config/skills/silicon-forge`), **OpenAI Codex** (`~/.agents/skills/silicon-forge`), and **Claude Code** (`~/.claude/skills/silicon-forge`) in lockstep. Default target discovery never auto-mutates a `.git` developer checkout, and any `.git` target with uncommitted changes (`git status --porcelain`) is automatically skipped (`"skipped_dirty_git": true`) so local contributor edits are never overwritten.
-- **Policy Control & Atomic 1-Command Rollback:** Respects `SILICONFORGE_AUTO_UPDATE=auto|check|off` (and `--pin`) and snapshots SHA-256-verified backups under `%LOCALAPPDATA%\SiliconForge\backups\` (`latest_backup.json`) for instant atomic `rollback`:
+- **6-Hour Cached Read-Only Release Check (`check` Default) & Graceful Offline Fallback:** Queries `https://api.github.com/repos/decoded-brain/SiliconForge/releases/latest` in read-only `check` mode by default using a lightweight `21600 s` (`6h`) local cache (`%LOCALAPPDATA%\SiliconForge\update_cache.json`) without silently modifying files. Offline hosts or network timeouts never fail or stall agent execution (`"offline": true`).
+- **Explicit `--confirm-update` & Static AST Supply-Chain Gates (Zero Downloaded-Code Execution):** Fails closed (exit code `2`) unless `--confirm-update` is passed after explicit user approval, enforces an `https://` GitHub host allowlist, rejects Zip-Slip path-traversal (`..`, rooted paths, drive letters) and external symlinks during staging extraction, verifies `SKILL.md` frontmatter (`name: silicon-forge`, `< 380` lines, and `metadata.version` matching the release tag), and validates every staged Python engine (`scripts/*.py`) statically via `ast.parse()` without executing downloaded code.
+- **Multi-Agent Lockstep Sync & Dirty `.git` Worktree Protection:** Synchronizes standalone installed skill directories across **Google Antigravity** (`~/.gemini/config/skills/silicon-forge`), **OpenAI Codex** (`~/.agents/skills/silicon-forge`), and **Claude Code** (`~/.claude/skills/silicon-forge`) in lockstep after user confirmation. Default target discovery never auto-mutates a `.git` developer checkout, and any `.git` target with uncommitted changes (`git status --porcelain`) is automatically skipped (`"skipped_dirty_git": true`) so local contributor edits are never overwritten.
+- **Policy Control & Allowlist-Confined Atomic Rollback:** Respects `SILICONFORGE_AUTO_UPDATE=check|auto|off` (and `--pin`) and snapshots SHA-256-verified backups under `%LOCALAPPDATA%\SiliconForge\backups\` (`latest_backup.json`) for allowlist-confined atomic `rollback`:
 
 ```powershell
 # Run from the skill directory (skills/silicon-forge or an installed agent skill directory):
-python scripts/auto_updater.py ensure-latest --json
-python scripts/auto_updater.py check --force --json
-python scripts/auto_updater.py update --force --json
-python scripts/auto_updater.py rollback --json
+python -B scripts/auto_updater.py check --json
+python -B scripts/auto_updater.py check --force --json
+python -B scripts/auto_updater.py update --confirm-update --force --json
+python -B scripts/auto_updater.py rollback --json
 ```
 
 ---
@@ -178,4 +178,4 @@ wpr.exe -profiles skills/silicon-forge/assets/UsbMouseDpc.wprp
 Remove-Item -Force "$env:TEMP\mdc_check.exe"
 ```
 
-Ensure **3-way version parity** across `plugin.json` (`"version"`), `.claude-plugin/plugin.json` (`"version"`), and `skills/silicon-forge/SKILL.md` (`metadata.version`, currently `"1.0.6"`), keep `skills/silicon-forge/SKILL.md` under `380` lines with zero `<` or `>` in its frontmatter `description`, and confirm zero `__pycache__` or `.pyc` files exist anywhere in the tree.
+Ensure **3-way version parity** across `plugin.json` (`"version"`), `.claude-plugin/plugin.json` (`"version"`), and `skills/silicon-forge/SKILL.md` (`metadata.version`, currently `"1.0.7"`), keep `skills/silicon-forge/SKILL.md` under `380` lines with zero `<` or `>` in its frontmatter `description`, and confirm zero `__pycache__` or `.pyc` files exist anywhere in the tree.

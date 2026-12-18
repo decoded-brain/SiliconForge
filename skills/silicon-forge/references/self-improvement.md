@@ -136,45 +136,46 @@ python scripts/contribute_finding.py --self-test
 
 ## 5. Auto-Update Lifecycle, Supply-Chain Gates & Rollback (`auto_updater.py`)
 
-`scripts/auto_updater.py` keeps installed SiliconForge copies synchronized with verified upstream GitHub Releases (`decoded-brain/SiliconForge`) using zero external Python dependencies, strict supply-chain validation, pre-swap `--self-test` execution, and 1-command atomic rollback.
+`scripts/auto_updater.py` checks installed SiliconForge copies against verified upstream GitHub Releases (`decoded-brain/SiliconForge`) in read-only mode by default, upgrading standalone skill copies **only after explicit user confirmation** (`--confirm-update`) using zero external Python dependencies, pure static AST staging verification (zero downloaded-code execution), and allowlist-confined atomic rollback.
 
 ### 5.1 Policy Modes, Cache & Dirty-Git Protection
 
 | `SILICONFORGE_AUTO_UPDATE` / `--policy` | Behavior | Target Mutation |
 | :--- | :--- | :--- |
-| **`auto`** *(default)* | Checks latest release (respecting `21600 s` / `6h` TTL cache and optional `--pin <VERSION>`) and atomically upgrades standalone installed skill copies when a newer verified release exists | Standalone installed copies only (`0` dirty-git mutations) |
-| **`check`** | Checks and reports `current_version`, `latest_version`, and `update_available` without modifying any files on disk | Read-only (`0` file mutations) |
-| **`off`** | Skips remote release checks and auto-updates completely | Disabled (`0` network or file operations) |
+| **`check`** *(default)* | Checks and reports `current_version`, `latest_version`, `update_available`, and `update_cmd` (respecting `21600 s` / `6h` TTL cache and optional `--pin <VERSION>`) without downloading archives or modifying any files on disk | Read-only (`0` file mutations) |
+| **`auto`** *(explicit opt-in)* | When explicitly selected via `SILICONFORGE_AUTO_UPDATE=auto` or `--policy auto` **and** paired with `--confirm-update`, upgrades standalone installed skill copies when a newer verified release exists (fails closed with exit code `2` if `--confirm-update` is omitted) | Standalone installed copies only after `--confirm-update` (`0` dirty-git mutations) |
+| **`off`** | Skips remote release checks and updates completely | Disabled (`0` network or file operations) |
 
-- **TTL Cache & Offline Resilience**: Release metadata from `https://api.github.com/repos/decoded-brain/SiliconForge/releases/latest` is cached at `%LOCALAPPDATA%\SiliconForge\update_cache.json` (fallback `~/.cache/silicon-forge/update_cache.json`) with a `21600 s` (`6h`) TTL (`--force` bypasses cache). Offline hosts, DNS failures, or socket timeouts never break session startup — `check` and `ensure-latest` return `"ok": true, "offline": true, "update_available": false`. `scripts/audit_hardware.py --json` embeds this non-blocking check under `skill_update`.
-- **Multi-Agent Discovery & Dirty-Git Protection**: Default target discovery synchronizes standalone installed skill directories across Antigravity (`~/.gemini/config/skills/silicon-forge`), Codex (`~/.agents/skills/silicon-forge`), and Claude Code (`~/.claude/skills/silicon-forge`). Developer `.git` checkouts are excluded from automatic discovery unless `--target <dir>` is explicitly supplied; furthermore, `auto_updater.py` walks ancestor directories for `.git` and inspects `git status --porcelain`, automatically skipping any dirty repository (`"skipped_dirty_git": true`) unless `--allow-dirty-git` is explicitly passed.
+- **TTL Cache & Offline Resilience**: Release metadata from `https://api.github.com/repos/decoded-brain/SiliconForge/releases/latest` is cached at `%LOCALAPPDATA%\SiliconForge\update_cache.json` (fallback `~/.cache/silicon-forge/update_cache.json`) with a `21600 s` (`6h`) TTL (`--force` bypasses cache). Offline hosts, DNS failures, or socket timeouts never break session startup — `check` and `ensure-latest` return `"ok": true, "offline": true, "update_available": false`. `scripts/audit_hardware.py --json` embeds this non-blocking read-only check under `skill_update`.
+- **Multi-Agent Discovery & Dirty-Git Protection**: Default target discovery inspects standalone installed skill directories across Antigravity (`~/.gemini/config/skills/silicon-forge`), Codex (`~/.agents/skills/silicon-forge`), and Claude Code (`~/.claude/skills/silicon-forge`). Developer `.git` checkouts are excluded from automatic discovery unless `--target <dir>` is explicitly supplied; furthermore, `auto_updater.py` walks ancestor directories for `.git` and inspects `git status --porcelain`, automatically skipping any dirty repository (`"skipped_dirty_git": true`) unless `--allow-dirty-git` is explicitly passed.
 
 ### 5.2 Fail-Closed Supply-Chain Gates & Atomic Sync
 
-Every `ensure-latest` or `update` upgrade must pass four sequential fail-closed gates before any live file is touched:
+Every `update --confirm-update` (or `ensure-latest --policy auto --confirm-update`) upgrade enforces `--confirm-update` human consent (exiting fail-closed with exit code `2` and `"error": "confirmation_required"` when omitted) and must pass four sequential fail-closed gates before any live file is touched:
 
 1. **HTTPS & Host Allowlist Gate**: Enforces `https://` transport restricted to `api.github.com`, `github.com`, `codeload.github.com`, `objects.githubusercontent.com`, and `release-assets.githubusercontent.com` (`http://127.0.0.1` loopback is blocked unless `--allow-loopback-test` is set during offline `--self-test`).
 2. **Zip-Slip & Symlink Extraction Guard**: Downloads the release archive into an isolated `%TEMP%\sf_upd_*` directory and inspects every archive member prior to extraction, aborting fail-closed on any `..` traversal segment, leading `/` or `\`, drive-letter prefix, or external symlink.
-3. **Staged Frontmatter & Mandatory `--self-test` Gate**: Verifies staged `skills/silicon-forge/SKILL.md` (`name: silicon-forge`, `metadata.version` matching the `vX.Y.Z` release tag, line budget `< 380`, and `0` extraneous root `.md` files) and executes `python -B <staged_script> --self-test` across all staged `scripts/*.py` engines. If any staged script fails `--self-test`, the update aborts immediately and purges the staging directory with zero live modifications.
-4. **Windows-Safe Backup Snapshot, Transactional Sync & Rollback**: Switches the process working directory to `%TEMP%` (preventing Windows `WinError 32` directory locks), snapshots every target directory with SHA-256 file manifests into `%LOCALAPPDATA%\SiliconForge\backups\v<old_ver>_<ts>\` (`latest_backup.json`), and performs per-file `.tmp` + `os.replace` swaps while pruning removed files and preventing `__pycache__`/`.pyc` emission. Any mid-sync OS error automatically restores from the backup snapshot; manual restoration is available at any point via `rollback` (which re-verifies `SKILL.md` and `--self-test` post-restore).
+3. **Static AST & Frontmatter Verification Gate (Zero Downloaded-Code Execution)**: Statically validates staged `skills/silicon-forge/SKILL.md` (`name: silicon-forge`, `metadata.version` matching the `vX.Y.Z` release tag, line budget `< 380`, `0` `<` or `>` in `description`, `0` extraneous root `.md` files, and non-empty `references/*.md`), verifies `scripts/` inventory (`>= 8` `.py`, `>= 2` `.ps1`, and `0` `.pyc`/`__pycache__` or symlinks), and parses every staged `scripts/*.py` file via Python `ast.parse()` (confirming valid syntax, callable top-level `main` or `run_self_test` / `run_self_tests` entrypoints, and `--self-test` flag support) **without spawning subprocesses or executing any downloaded archive code**. If any static check fails, the update aborts immediately and purges staging with zero live modifications.
+4. **Allowlist-Confined Backup Snapshot, Transactional Sync & Rollback**: Switches the process working directory to `%TEMP%` (preventing Windows `WinError 32` directory locks), snapshots every target directory with SHA-256 file manifests into `%LOCALAPPDATA%\SiliconForge\backups\v<old_ver>_<ts>\` (`latest_backup.json`), and performs per-file `.tmp` + `os.replace` swaps while pruning removed files and preventing `__pycache__`/`.pyc` emission. During `rollback`, `snapshot_dir` is strictly confined inside canonical `backup_root` (`is_relative_to`, zero symlink segments) and every `target_path` is strictly confined to allowlisted canonical standalone `silicon-forge` skill roots (`~/.gemini/config/skills/silicon-forge`, `~/.agents/skills/silicon-forge`, `~/.claude/skills/silicon-forge`) or an explicit CLI `--target` directory before reading, deleting, or writing any file (with pure static AST + frontmatter post-restore verification).
 
 ### 5.3 Exact Auto-Updater CLI Reference
 
-Inspect discovered multi-agent skill targets, check release status (cached or forced), and run session-start synchronization:
+Inspect discovered multi-agent skill targets and run read-only release checks (`ensure-latest --json` runs as a read-only check under the default `check` policy):
 
 ```powershell
-python scripts/auto_updater.py targets --json
-python scripts/auto_updater.py check --json
-python scripts/auto_updater.py check --force --json
-python scripts/auto_updater.py ensure-latest --json
+python -B scripts/auto_updater.py targets --json
+python -B scripts/auto_updater.py check --json
+python -B scripts/auto_updater.py check --force --json
+python -B scripts/auto_updater.py ensure-latest --json
 ```
 
-Force an immediate verified update, pin a specific semantic version or check-only policy, roll back atomically to `latest_backup.json`, or run the offline mock-GitHub end-to-end self-test suite:
+Apply an explicitly user-confirmed verified update, pin a semantic version, preview or execute allowlist-confined atomic rollback from `latest_backup.json`, or run the offline mock-GitHub self-test suite:
 
 ```powershell
-python scripts/auto_updater.py update --force --json
-python scripts/auto_updater.py ensure-latest --policy check --json
-python scripts/auto_updater.py ensure-latest --pin 1.0.3 --json
-python scripts/auto_updater.py rollback --json
-python scripts/auto_updater.py --self-test
+python -B scripts/auto_updater.py update --confirm-update --force --json
+python -B scripts/auto_updater.py ensure-latest --policy auto --confirm-update --json
+python -B scripts/auto_updater.py ensure-latest --pin 1.0.7 --json
+python -B scripts/auto_updater.py rollback --dry-run --json
+python -B scripts/auto_updater.py rollback --json
+python -B scripts/auto_updater.py --self-test
 ```

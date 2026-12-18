@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    SiliconForge Mouse, USB/xHCI Topology, DPC/ISR, Core-Parking, Network HoL-Blocking & Anti-Pattern Diagnostic Engine (v1.0.6).
+    SiliconForge Mouse, USB/xHCI Topology, DPC/ISR, Core-Parking, Network HoL-Blocking & Anti-Pattern Diagnostic Engine (v1.0.7).
 
 .DESCRIPTION
     PowerShell 5.1 and 7+ compatible input- and network-latency diagnostic suite.
@@ -1354,7 +1354,7 @@ $netDiag   = Get-NetworkLatencyAudit
 $fthAnti   = Get-FthAndAntiPatternAudit -NetAudit $netDiag
 
 $report = [ordered]@{
-    schema_version          = '1.0.6'
+    schema_version          = '1.0.7'
     read_only_audit         = $true
     is_elevated             = (Test-IsAdmin)
     cpu_parking_and_aperf   = $cpuPark
@@ -1373,7 +1373,7 @@ if ($Json) {
 }
 
 Write-Host '================================================================================' -ForegroundColor Cyan
-Write-Host '  SILICONFORGE INPUT-LAG, USB/XHCI, DPC/ISR & NETWORK READ-ONLY AUDIT v1.0.6' -ForegroundColor Cyan
+Write-Host '  SILICONFORGE INPUT-LAG, USB/XHCI, DPC/ISR & NETWORK READ-ONLY AUDIT v1.0.7' -ForegroundColor Cyan
 Write-Host '================================================================================' -ForegroundColor Cyan
 
 Write-Host "`n[1] PCI-TO-USB XHCI CONTROLLER HOP TOPOLOGY:" -ForegroundColor Yellow

@@ -1,28 +1,32 @@
 #!/usr/bin/env python3
 """
-SiliconForge Fail-Closed Auto-Update & Rollback Engine (v1.0.6).
+SiliconForge Fail-Closed Auto-Update & Rollback Engine (v1.0.7).
 
 Zero-dependency Python 3 stdlib CLI providing supply-chain-safe skill version
-checks, staged pre-swap validation, multi-agent atomic synchronization
-(Antigravity, Codex, Claude Code), dirty Git worktree protection, and
-one-command transactional rollback.
+checks, pure static AST pre-swap validation, explicit user-consent update
+gating (`--confirm-update`), multi-agent atomic synchronization (Antigravity,
+Codex, Claude Code), dirty Git worktree protection, and allowlist-confined
+transactional rollback.
 
 Security & Stability Gates (Fail-Closed):
   1. HTTPS + GitHub host allowlist enforcement across initial requests AND
      every HTTP redirect hop (127.0.0.1 permitted ONLY with --allow-loopback-test).
-  2. 6-hour lightweight TTL check cache with non-blocking graceful offline
-     fallback on check / ensure-latest.
+  2. Read-only `"check"` default policy with 6-hour lightweight TTL check cache,
+     graceful offline fallback, and mandatory `--confirm-update` gate before
+     any file download or target mutation (`exit 2` if omitted).
   3. Strict Zip-Slip path-traversal, Windows drive-letter/colon, and
      symlink/reparse-point rejection prior to writing any byte to disk.
   4. Staged SKILL.md frontmatter, version-tag parity, line-count (< 380),
-     and root .md hygiene verification (zero PyYAML runtime dependency).
-  5. Mandatory staged `python -B <script> --self-test` execution on every
-     bundled Python script before touching any live file.
+     root .md hygiene, and non-empty references/*.md verification (zero PyYAML).
+  5. Pure static stdlib `ast.parse()` verification on every staged `scripts/*.py`
+     (plus script inventory & zero-symlink checks) — ZERO `subprocess` code
+     execution on downloaded or restored scripts.
   6. Dirty `.git` worktree detection (`git status --porcelain`) skipping
      uncommitted contributor checkouts by default.
   7. Windows-safe `os.chdir(%TEMP%)` lock avoidance, SHA-256 backup snapshots
      (`latest_backup.json`), per-file `.tmp` + `os.replace` transactional sync
-     with automatic mid-sync restore on OS error, and verified `rollback`.
+     with automatic mid-sync restore on OS error, and canonical allowlist-confined
+     `rollback` (`backup_root` snapshot confinement + allowlisted skill targets).
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ sys.dont_write_bytecode = True
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 import argparse
+import ast
 import contextlib
 import datetime
 import hashlib
@@ -60,23 +65,29 @@ from pathlib import Path
 from typing import Any
 
 
-SCHEMA_VERSION = "1.0.6"
-FALLBACK_VERSION = "1.0.6"
+SCHEMA_VERSION = "1.0.7"
+FALLBACK_VERSION = "1.0.7"
 SKILL_NAME = "silicon-forge"
 DEFAULT_REPO = "decoded-brain/SiliconForge"
 DEFAULT_API_URL = f"https://api.github.com/repos/{DEFAULT_REPO}/releases/latest"
+DEFAULT_UPDATE_CMD = "python scripts/auto_updater.py update --confirm-update"
 DEFAULT_TIMEOUT_SECONDS = 4.0
 DEFAULT_CACHE_TTL_SECONDS = 21600  # 6 hours
 
 MAX_SKILL_MD_LINES = 380
 MAX_DESCRIPTION_CHARS = 1024
+MIN_EXPECTED_PY_SCRIPTS = 8
+MIN_EXPECTED_PS1_SCRIPTS = 2
+REQUIRED_AST_ENTRYPOINTS: frozenset[str] = frozenset(
+    {"main", "run_self_test", "run_self_tests"}
+)
 MAX_API_JSON_BYTES = 2 * 1024 * 1024
 MAX_ZIPBALL_BYTES = 64 * 1024 * 1024
 MAX_EXTRACTED_BYTES = 128 * 1024 * 1024
 MAX_ZIP_ENTRIES = 2000
 
 ENV_AUTO_UPDATE = "SILICONFORGE_AUTO_UPDATE"
-ALLOWED_POLICIES: tuple[str, ...] = ("auto", "check", "off")
+ALLOWED_POLICIES: tuple[str, ...] = ("check", "auto", "off")
 
 ALLOWED_HTTPS_HOSTS: frozenset[str] = frozenset(
     {
@@ -105,6 +116,13 @@ class AutoUpdateError(RuntimeError):
     """Base error for fail-closed auto-updater failures."""
 
 
+class ConfirmationRequiredError(AutoUpdateError):
+    """Raised when a mutating update is invoked without explicit --confirm-update."""
+
+    exit_code = 2
+    error_code = "confirmation_required"
+
+
 class SupplyChainSecurityError(AutoUpdateError):
     """Raised when an update URL, redirect, or archive violates supply-chain gates."""
 
@@ -114,11 +132,11 @@ class ZipSlipSecurityError(SupplyChainSecurityError):
 
 
 class StagedValidationError(AutoUpdateError):
-    """Raised when staged skill structure, frontmatter, or --self-test fails pre-swap gates."""
+    """Raised when staged skill structure, frontmatter, or static AST check fails pre-swap gates."""
 
 
-class RollbackError(AutoUpdateError):
-    """Raised when backup manifest or rollback verification fails."""
+class RollbackError(AutoUpdateError, ValueError):
+    """Raised when backup manifest confinement, allowlist validation, or rollback check fails."""
 
 
 # ============================================================================
@@ -291,9 +309,10 @@ def get_default_backup_root() -> Path:
 
 def resolve_policy(cli_policy: str | None = None, *, strict_env: bool = True) -> str:
     """
-    Determine active update policy (`auto` | `check` | `off`).
+    Determine active update policy (`check` | `auto` | `off`).
 
-    CLI `--policy` overrides `SILICONFORGE_AUTO_UPDATE`, which defaults to `auto`.
+    CLI `--policy` overrides `SILICONFORGE_AUTO_UPDATE`, which defaults to `check`
+    (read-only release metadata check; never downloads zipballs or mutates files).
     """
     if cli_policy is not None and str(cli_policy).strip():
         pol = str(cli_policy).strip().lower()
@@ -303,12 +322,12 @@ def resolve_policy(cli_policy: str | None = None, *, strict_env: bool = True) ->
 
     env_val = os.environ.get(ENV_AUTO_UPDATE, "").strip().lower()
     if not env_val:
-        return "auto"
+        return "check"
     if env_val in ALLOWED_POLICIES:
         return env_val
     if strict_env:
         raise ValueError(
-            f"Invalid {ENV_AUTO_UPDATE}={env_val!r}; expected one of: auto, check, off"
+            f"Invalid {ENV_AUTO_UPDATE}={env_val!r}; expected one of: check, auto, off"
         )
     return "check"
 
@@ -383,6 +402,71 @@ def find_bytecode_artifacts(root_dir: Path) -> list[str]:
     return sorted(hits)
 
 
+def _is_symlink_or_junction(path: Path) -> bool:
+    """Return True if `path` itself is a symlink or NTFS junction/reparse link."""
+    try:
+        if path.is_symlink():
+            return True
+        is_junc = getattr(path, "is_junction", None)
+        if callable(is_junc) and is_junc():
+            return True
+        if path.parent != path:
+            st = os.lstat(path)
+            if stat.S_ISLNK(st.st_mode):
+                return True
+            file_attrs = getattr(st, "st_file_attributes", 0)
+            reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
+            if file_attrs and (file_attrs & reparse_flag):
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def _ensure_no_symlink_segments(
+    path: Path,
+    *,
+    label: str,
+    err_cls: type[Exception] = RollbackError,
+) -> None:
+    """Reject `..` traversal components and any symlink/junction segment along `path`."""
+    raw = Path(path)
+    if ".." in raw.parts:
+        raise err_cls(f"{label} contains forbidden '..' traversal segment: {raw}")
+    for candidate in (raw, *raw.parents):
+        if _is_symlink_or_junction(candidate):
+            raise err_cls(f"{label} contains forbidden symlink/junction segment: {candidate}")
+
+
+def _find_symlinks_in_tree(root_dir: Path) -> list[str]:
+    """Return relative paths of any symlink or NTFS junction inside `root_dir`."""
+    if _is_symlink_or_junction(root_dir):
+        return ["."]
+    if not root_dir.exists():
+        return []
+    hits: list[str] = []
+    for cur_root, dirnames, filenames in os.walk(root_dir, followlinks=False):
+        cur_path = Path(cur_root)
+        if ".git" in cur_path.relative_to(root_dir).parts:
+            dirnames[:] = []
+            continue
+        keep_dirs: list[str] = []
+        for dname in dirnames:
+            if dname == ".git":
+                continue
+            dpath = cur_path / dname
+            if _is_symlink_or_junction(dpath):
+                hits.append(str(dpath.relative_to(root_dir)))
+            else:
+                keep_dirs.append(dname)
+        dirnames[:] = keep_dirs
+        for fname in filenames:
+            fpath = cur_path / fname
+            if _is_symlink_or_junction(fpath):
+                hits.append(str(fpath.relative_to(root_dir)))
+    return sorted(hits)
+
+
 def _atomic_write_json(dest_path: Path, payload: dict[str, Any]) -> None:
     """Write JSON atomically via sibling `.tmp` + `os.replace`."""
     dest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -451,7 +535,7 @@ def check_git_worktree_dirty(git_root: Path, *, timeout_sec: float = 5.0) -> tup
 
 def get_known_agent_skill_slots(home_dir: Path | None = None) -> list[tuple[str, Path]]:
     """Return canonical standalone agent installation paths (Antigravity, Codex, Claude Code)."""
-    home = Path(home_dir) if home_dir is not None else Path.home()
+    home = (Path(home_dir) if home_dir is not None else Path.home()).resolve()
     return [
         ("antigravity", home / ".gemini" / "config" / "skills" / SKILL_NAME),
         ("codex", home / ".agents" / "skills" / SKILL_NAME),
@@ -924,7 +1008,7 @@ def check_for_updates(
             "update_available": False,
             "cache_file": str(eff_cache_file),
             "targets": targets,
-            "update_cmd": "python scripts/auto_updater.py ensure-latest",
+            "update_cmd": DEFAULT_UPDATE_CMD,
         }
 
     # Short-circuit if --pin matches all installed mutable (or reference) targets
@@ -948,7 +1032,7 @@ def check_for_updates(
                 "update_available": False,
                 "cache_file": str(eff_cache_file),
                 "targets": targets,
-                "update_cmd": "python scripts/auto_updater.py ensure-latest",
+                "update_cmd": DEFAULT_UPDATE_CMD,
             }
 
     eff_api_url = _resolve_effective_api_url(api_url, norm_pin)
@@ -1000,7 +1084,7 @@ def check_for_updates(
                 "update_available": False,
                 "cache_file": str(eff_cache_file),
                 "targets": targets,
-                "update_cmd": "python scripts/auto_updater.py ensure-latest",
+                "update_cmd": DEFAULT_UPDATE_CMD,
             }
 
     latest_ver = str(meta["latest_version"])
@@ -1030,7 +1114,7 @@ def check_for_updates(
         "update_available": update_available,
         "cache_file": str(eff_cache_file),
         "targets": targets,
-        "update_cmd": "python scripts/auto_updater.py ensure-latest",
+        "update_cmd": DEFAULT_UPDATE_CMD,
     }
 
 
@@ -1067,7 +1151,7 @@ def check_for_updates_summary(
             "policy": res.get("policy", fallback_policy),
             "cached": bool(res.get("cached", False)),
             "offline": bool(res.get("offline", False)),
-            "update_cmd": "python scripts/auto_updater.py ensure-latest",
+            "update_cmd": DEFAULT_UPDATE_CMD,
         }
     except Exception:
         return {
@@ -1077,7 +1161,7 @@ def check_for_updates_summary(
             "policy": fallback_policy,
             "cached": False,
             "offline": True,
-            "update_cmd": "python scripts/auto_updater.py ensure-latest",
+            "update_cmd": DEFAULT_UPDATE_CMD,
         }
 
 
@@ -1209,74 +1293,124 @@ def _locate_staged_skill_dir(extract_root: Path) -> Path:
     )
 
 
-def _run_skill_scripts_self_test(
-    skill_dir: Path,
-    *,
-    timeout_per_script_sec: float = 45.0,
-) -> list[str]:
-    """Execute `python -B <script> --self-test` on every `scripts/*.py` inside `skill_dir`."""
+def _verify_skill_scripts_static_ast(skill_dir: Path) -> tuple[list[str], list[str]]:
+    """
+    Pure static AST & inventory verification for `scripts/*.py` and `scripts/*.ps1`.
+
+    NEVER spawns a subprocess or executes downloaded/restored code:
+      - Verifies `scripts/` contains `>= 8` `.py` files and `>= 2` `.ps1` files.
+      - Parses every `scripts/*.py` via `ast.parse(source, filename=...)` to reject
+        syntax or UTF-8 corruption statically.
+      - Verifies via AST inspection that each `.py` script defines a callable top-level
+        entrypoint (`main`, `run_self_test`, or `run_self_tests`) and includes a
+        `--self-test` CLI flag string literal.
+    """
     scripts_dir = skill_dir / "scripts"
-    py_scripts = sorted(scripts_dir.glob("*.py")) if scripts_dir.is_dir() else []
-    if not py_scripts:
-        raise StagedValidationError(f"Skill directory {skill_dir} contains zero scripts/*.py files.")
+    if not scripts_dir.is_dir() or _is_symlink_or_junction(scripts_dir):
+        raise StagedValidationError(f"Skill directory {skill_dir} is missing a valid scripts/ directory.")
 
-    env = os.environ.copy()
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env["PYTHONUTF8"] = "1"
-    env["PYTHONIOENCODING"] = "utf-8"
-    # Prevent any recursive network update checks while running staged script self-tests
-    env[ENV_AUTO_UPDATE] = "off"
-    env["SILICONFORGE_STAGED_SELFTEST"] = "1"
+    py_scripts = sorted(
+        p for p in scripts_dir.glob("*.py") if p.is_file() and not _is_symlink_or_junction(p)
+    )
+    ps1_scripts = sorted(
+        p for p in scripts_dir.glob("*.ps1") if p.is_file() and not _is_symlink_or_junction(p)
+    )
 
-    tested: list[str] = []
-    for script in py_scripts:
+    if len(py_scripts) < MIN_EXPECTED_PY_SCRIPTS:
+        raise StagedValidationError(
+            f"Skill scripts/ contains {len(py_scripts)} Python file(s); expected >= {MIN_EXPECTED_PY_SCRIPTS}."
+        )
+    if len(ps1_scripts) < MIN_EXPECTED_PS1_SCRIPTS:
+        raise StagedValidationError(
+            f"Skill scripts/ contains {len(ps1_scripts)} PowerShell file(s); expected >= {MIN_EXPECTED_PS1_SCRIPTS}."
+        )
+
+    verified_ps1: list[str] = []
+    for ps1_file in ps1_scripts:
         try:
-            proc = subprocess.run(
-                [sys.executable, "-B", str(script), "--self-test"],
-                cwd=tempfile.gettempdir(),
-                env=env,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout_per_script_sec,
-                check=False,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise StagedValidationError(
-                f"Staged script {script.name} timed out during --self-test ({timeout_per_script_sec}s)."
-            ) from exc
+            ps1_text = ps1_file.read_text(encoding="utf-8")
         except Exception as exc:
             raise StagedValidationError(
-                f"Failed to execute --self-test on {script.name}: {exc}"
+                f"Cannot decode staged PowerShell script {ps1_file.name} as UTF-8: {exc}"
+            ) from exc
+        if not ps1_text.strip():
+            raise StagedValidationError(f"Staged PowerShell script {ps1_file.name} is empty.")
+        verified_ps1.append(ps1_file.name)
+
+    verified_py: list[str] = []
+    for py_file in py_scripts:
+        try:
+            source = py_file.read_text(encoding="utf-8")
+        except Exception as exc:
+            raise StagedValidationError(
+                f"Cannot decode staged Python script {py_file.name} as UTF-8: {exc}"
+            ) from exc
+        if not source.strip():
+            raise StagedValidationError(f"Staged Python script {py_file.name} is empty.")
+
+        try:
+            tree = ast.parse(source, filename=str(py_file))
+        except (SyntaxError, ValueError, TypeError) as exc:
+            raise StagedValidationError(
+                f"Staged script {py_file.name} failed static AST syntax parse: {exc}"
             ) from exc
 
-        if proc.returncode != 0:
-            tail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()[-600:]
+        top_funcs = {
+            node.name
+            for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        if not (top_funcs & REQUIRED_AST_ENTRYPOINTS):
             raise StagedValidationError(
-                f"Staged script {script.name} failed --self-test (exit {proc.returncode}): {tail}"
+                f"Staged script {py_file.name} failed static AST entrypoint check: "
+                f"expected top-level {sorted(REQUIRED_AST_ENTRYPOINTS)}, found {sorted(top_funcs)}."
             )
-        tested.append(script.name)
 
-    scrub_bytecode_artifacts(skill_dir)
-    leftovers = find_bytecode_artifacts(skill_dir)
-    if leftovers:
-        raise StagedValidationError(f"Bytecode artifacts remained after --self-test: {leftovers}")
-    return tested
+        has_selftest_literal = any(
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and "--self-test" in node.value
+            for node in ast.walk(tree)
+        )
+        if not has_selftest_literal:
+            raise StagedValidationError(
+                f"Staged script {py_file.name} failed static AST CLI check: missing '--self-test' string literal."
+            )
+
+        verified_py.append(py_file.name)
+
+    return verified_py, verified_ps1
 
 
-def validate_staged_skill_dir(
+def verify_staged_skill(
     staged_skill_dir: Path,
     *,
     expected_version: str | None,
     require_explicit_version: bool = True,
 ) -> dict[str, Any]:
     """
-    Validate staged (or restored) `silicon-forge` skill directory:
-      1) `SKILL.md` exists, `< 380` lines, `name == 'silicon-forge'`, valid description,
-         `metadata.version` matches `expected_version`, and `0` extraneous root `.md` files.
-      2) Every `scripts/*.py` passes `python -B <script> --self-test` with `0` `.pyc` files.
+    Pure static verification of a staged (or restored) `silicon-forge` skill directory
+    with ZERO subprocess execution on downloaded or restored code:
+      1) Zero symlinks/junctions and zero `__pycache__`/`.pyc` files anywhere in tree.
+      2) `SKILL.md` exists, `< 380` lines, `name == 'silicon-forge'`, valid description
+         (`0` `<` or `>`), `metadata.version == expected_version`, `0` extra root `.md`
+         files, and non-empty `references/*.md`.
+      3) `scripts/` contains `>= 8` `.py` files and `>= 2` `.ps1` files, and every
+         `scripts/*.py` passes pure `ast.parse` + top-level entrypoint + `--self-test`
+         string literal inspection.
     """
+    symlink_hits = _find_symlinks_in_tree(staged_skill_dir)
+    if symlink_hits:
+        raise StagedValidationError(
+            f"Skill directory contains forbidden symlink/junction entries: {symlink_hits}"
+        )
+
+    bytecode_hits = find_bytecode_artifacts(staged_skill_dir)
+    if bytecode_hits:
+        raise StagedValidationError(
+            f"Archive contains forbidden __pycache__/.pyc files: {bytecode_hits}"
+        )
+
     skill_md = staged_skill_dir / "SKILL.md"
     if not skill_md.is_file():
         raise StagedValidationError(f"Missing SKILL.md in {staged_skill_dir}")
@@ -1324,11 +1458,21 @@ def validate_staged_skill_dir(
             f"Extraneous .md files at skill root: {root_mds}"
         )
 
-    bytecode_hits = find_bytecode_artifacts(staged_skill_dir)
-    if bytecode_hits:
-        raise StagedValidationError(
-            f"Archive contains forbidden __pycache__/.pyc files: {bytecode_hits}"
-        )
+    refs_dir = staged_skill_dir / "references"
+    if not refs_dir.is_dir() or _is_symlink_or_junction(refs_dir):
+        raise StagedValidationError(f"Missing references/ directory in {staged_skill_dir}")
+    ref_mds = sorted(p for p in refs_dir.glob("*.md") if p.is_file() and not _is_symlink_or_junction(p))
+    if not ref_mds:
+        raise StagedValidationError(f"references/ directory contains zero .md files in {staged_skill_dir}")
+    for ref_md in ref_mds:
+        try:
+            ref_text = ref_md.read_text(encoding="utf-8")
+        except Exception as exc:
+            raise StagedValidationError(
+                f"Cannot decode references/{ref_md.name} as UTF-8: {exc}"
+            ) from exc
+        if not ref_text.strip():
+            raise StagedValidationError(f"Reference file references/{ref_md.name} is empty.")
 
     if require_explicit_version:
         try:
@@ -1351,12 +1495,23 @@ def validate_staged_skill_dir(
                 f"Staged SKILL.md version ({detected_ver}) != release tag version ({norm_expected})."
             )
 
-    tested_scripts = _run_skill_scripts_self_test(staged_skill_dir)
+    verified_py, verified_ps1 = _verify_skill_scripts_static_ast(staged_skill_dir)
+    leftovers = find_bytecode_artifacts(staged_skill_dir)
+    if leftovers:
+        raise StagedValidationError(f"Bytecode artifacts detected after static verification: {leftovers}")
+
     return {
         "version": detected_ver,
         "skill_md_lines": len(lines),
-        "tested_scripts": tested_scripts,
+        "verification_mode": "static_ast",
+        "verified_scripts": verified_py,
+        "tested_scripts": list(verified_py),
+        "ps1_scripts": verified_ps1,
+        "reference_docs": [r.name for r in ref_mds],
     }
+
+
+validate_staged_skill_dir = verify_staged_skill
 
 
 # ============================================================================
@@ -1539,13 +1694,34 @@ def perform_update_workflow(
     cache_file: Path | None = None,
     backup_root: Path | None = None,
     dry_run: bool = False,
+    confirm_update: bool = False,
     home_dir: Path | None = None,
     current_skill_dir: Path | None = None,
 ) -> dict[str, Any]:
     """
     End-to-end fail-closed update / ensure-latest execution pipeline.
+
+    - Default policy is `"check"` (read-only metadata check on `ensure-latest`, never downloads
+      zipballs or mutates files on disk).
+    - Any mutating execution (`mode == "update"` without `--dry-run`, or `mode == "ensure-latest"`
+      under `"auto"` policy when an update is available and not `--dry-run`) requires explicit
+      `confirm_update=True` (`--confirm-update`); otherwise fails closed with exit code `2`
+      (`ConfirmationRequiredError`).
     """
-    eff_policy = resolve_policy(policy, strict_env=True)
+    configured_policy = resolve_policy(policy, strict_env=True)
+    if mode == "update":
+        if not dry_run and not confirm_update:
+            raise ConfirmationRequiredError(
+                "Pass --confirm-update after explicit user approval before downloading or modifying SiliconForge skill files."
+            )
+        eff_policy = (
+            configured_policy
+            if (policy is not None and str(policy).strip())
+            else "auto"
+        )
+    else:
+        eff_policy = configured_policy
+
     eff_cache = (Path(cache_file) if cache_file is not None else get_default_cache_file()).resolve()
     eff_backups = (Path(backup_root) if backup_root is not None else get_default_backup_root()).resolve()
     resolved_explicit = [str(Path(t).resolve()) for t in explicit_targets] if explicit_targets else None
@@ -1563,6 +1739,7 @@ def perform_update_workflow(
             "schema_version": SCHEMA_VERSION,
             "mode": mode,
             "policy": "off",
+            "action": "disabled",
             "disabled": True,
             "skipped_by_policy": True,
             "offline": False,
@@ -1570,6 +1747,7 @@ def perform_update_workflow(
             "latest_version": None,
             "update_available": False,
             "updated": False,
+            "update_cmd": DEFAULT_UPDATE_CMD,
             "skipped_dirty_git": any(bool(t.get("skipped_dirty_git")) for t in targets),
             "targets": targets,
         }
@@ -1597,6 +1775,7 @@ def perform_update_workflow(
             return {
                 **check_res,
                 "mode": mode,
+                "action": "offline_noop",
                 "updated": False,
                 "skipped_dirty_git": any_dirty_git_skipped,
             }
@@ -1608,6 +1787,7 @@ def perform_update_workflow(
         return {
             **check_res,
             "mode": mode,
+            "action": "check_only",
             "skipped_by_policy": True,
             "updated": False,
             "skipped_dirty_git": any_dirty_git_skipped,
@@ -1618,6 +1798,7 @@ def perform_update_workflow(
         return {
             **check_res,
             "mode": mode,
+            "action": "up_to_date",
             "updated": False,
             "skipped_dirty_git": any_dirty_git_skipped,
         }
@@ -1637,10 +1818,18 @@ def perform_update_workflow(
             if parse_semver(str(t["version"])) < parse_semver(target_ver)
         ]
 
+    if not dry_run and not confirm_update and (
+        bool(check_res.get("update_available")) or bool(targets_needing_sync)
+    ):
+        raise ConfirmationRequiredError(
+            "Pass --confirm-update after explicit user approval before downloading or modifying SiliconForge skill files."
+        )
+
     if not targets_needing_sync:
         return {
             **check_res,
             "mode": mode,
+            "action": "up_to_date",
             "updated": False,
             "skipped_dirty_git": any_dirty_git_skipped,
             "updated_targets": [],
@@ -1650,6 +1839,7 @@ def perform_update_workflow(
         return {
             **check_res,
             "mode": mode,
+            "action": "dry_run",
             "dry_run": True,
             "updated": False,
             "skipped_dirty_git": any_dirty_git_skipped,
@@ -1698,6 +1888,7 @@ def perform_update_workflow(
                 return {
                     **check_res,
                     "mode": mode,
+                    "action": "offline_noop",
                     "offline": True,
                     "offline_reason": f"zipball_download_failed: {exc}",
                     "update_available": False,
@@ -1706,10 +1897,10 @@ def perform_update_workflow(
                 }
             raise AutoUpdateError(f"Failed to download release zipball: {exc}") from exc
 
-        # Pre-swap supply-chain & stability gates (ALL fail-closed!)
+        # Pre-swap supply-chain & pure static AST verification gates (ALL fail-closed!)
         safe_extract_zip(archive_path, extract_dir)
         staged_skill_dir = _locate_staged_skill_dir(extract_dir)
-        staged_report = validate_staged_skill_dir(
+        staged_report = verify_staged_skill(
             staged_skill_dir,
             expected_version=target_ver,
             require_explicit_version=True,
@@ -1760,6 +1951,7 @@ def perform_update_workflow(
             "schema_version": SCHEMA_VERSION,
             "mode": mode,
             "policy": eff_policy,
+            "action": "updated",
             "offline": False,
             "cached": bool(check_res.get("cached", False)),
             "previous_version": check_res.get("current_version"),
@@ -1767,6 +1959,7 @@ def perform_update_workflow(
             "latest_version": target_ver,
             "update_available": False,
             "updated": True,
+            "update_cmd": DEFAULT_UPDATE_CMD,
             "skipped_dirty_git": any_dirty_git_skipped,
             "staged_verification": staged_report,
             "backup_snapshot_id": backup_manifest["snapshot_id"],
@@ -1786,13 +1979,26 @@ def perform_rollback(
     backup_root: Path | None = None,
     explicit_targets: list[str | Path] | None = None,
     dry_run: bool = False,
+    home_dir: Path | None = None,
 ) -> dict[str, Any]:
     """
-    Restore target skill directories from `<backup_root>/latest_backup.json`,
-    verifying backup SHA-256 hashes, `SKILL.md` frontmatter, and `--self-test`.
+    Restore target skill directories from `<backup_root>/latest_backup.json` with
+    strict canonical path confinement:
+      1. `snapshot_dir` and every `snapshot_subdir` must have zero symlink segments,
+         exist, and resolve strictly inside `backup_root.resolve()`.
+      2. Every `target_path` in `latest_backup.json` must have zero symlink segments
+         and match the canonical allowlist (standard standalone agent skill paths
+         under `home_dir` PLUS any explicit `--target` whose basename is `silicon-forge`).
+      3. Every recorded file relative path must stay confined (`is_relative_to`) with
+         verified SHA-256 integrity and pure static AST verification before any write.
     """
-    eff_backups = (Path(backup_root) if backup_root is not None else get_default_backup_root()).resolve()
-    latest_manifest_path = eff_backups / "latest_backup.json"
+    backup_root_in = Path(backup_root) if backup_root is not None else get_default_backup_root()
+    _ensure_no_symlink_segments(backup_root_in, label="backup_root")
+    backup_root_real = backup_root_in.resolve()
+
+    latest_manifest_path = backup_root_real / "latest_backup.json"
+    if _is_symlink_or_junction(latest_manifest_path):
+        raise RollbackError(f"Refusing symlinked latest_backup.json at {latest_manifest_path}")
     if not latest_manifest_path.is_file():
         raise RollbackError(f"No backup manifest found at {latest_manifest_path}")
 
@@ -1801,46 +2007,174 @@ def perform_rollback(
     except Exception as exc:
         raise RollbackError(f"Corrupt latest_backup.json at {latest_manifest_path}: {exc}") from exc
 
+    if not isinstance(manifest, dict):
+        raise RollbackError("latest_backup.json root must be a JSON object.")
+
+    # 1. Confine snapshot_dir strictly inside backup_root_real (zero symlinks / traversal)
+    raw_snap_str = str(manifest.get("snapshot_dir") or "").strip()
+    if not raw_snap_str:
+        raise RollbackError("latest_backup.json is missing required 'snapshot_dir'.")
+    raw_snap_path = Path(raw_snap_str)
+    _ensure_no_symlink_segments(raw_snap_path, label="snapshot_dir")
+    if not raw_snap_path.is_dir():
+        raise RollbackError(f"Backup snapshot_dir does not exist: {raw_snap_path}")
+    snapshot_dir_real = raw_snap_path.resolve()
+    if snapshot_dir_real == backup_root_real or not snapshot_dir_real.is_relative_to(backup_root_real):
+        raise RollbackError(
+            f"Backup snapshot_dir {raw_snap_str!r} ({snapshot_dir_real}) escapes backup_root {backup_root_real}."
+        )
+    snap_symlinks = _find_symlinks_in_tree(snapshot_dir_real)
+    if snap_symlinks:
+        raise RollbackError(
+            f"Backup snapshot_dir {snapshot_dir_real} contains forbidden symlink/junction entries: {snap_symlinks}"
+        )
+
+    # 2. Build strict canonical allowlist of permitted restore target directories
+    home_in = Path(home_dir) if home_dir is not None else Path.home()
+    _ensure_no_symlink_segments(home_in, label="home_dir")
+    eff_home = home_in.resolve()
+
+    allowed_targets: set[Path] = set()
+    for slot_label, slot_path in get_known_agent_skill_slots(eff_home):
+        _ensure_no_symlink_segments(slot_path, label=f"agent skill slot ({slot_label})")
+        allowed_targets.add(slot_path.resolve())
+
+    explicit_wanted: set[Path] = set()
+    if explicit_targets:
+        for raw_explicit in explicit_targets:
+            exp_str = str(raw_explicit).strip()
+            if not exp_str:
+                raise RollbackError("Empty --target path passed to rollback.")
+            exp_path = Path(exp_str)
+            _ensure_no_symlink_segments(exp_path, label="rollback --target")
+            exp_real = exp_path.resolve()
+            if exp_path.name != SKILL_NAME or exp_real.name != SKILL_NAME:
+                raise RollbackError(
+                    f"Rollback --target basename must be {SKILL_NAME!r}, got {exp_path}"
+                )
+            allowed_targets.add(exp_real)
+            explicit_wanted.add(exp_real)
+
     raw_entries = manifest.get("targets")
     if not isinstance(raw_entries, list) or not raw_entries:
         raise RollbackError("latest_backup.json contains zero target entries.")
 
-    if explicit_targets:
-        wanted = {Path(t).resolve() for t in explicit_targets}
-        entries = [
-            e for e in raw_entries if Path(str(e.get("target_path", ""))).resolve() in wanted
-        ]
-        found_paths = {Path(str(e.get("target_path", ""))).resolve() for e in entries}
-        missing = wanted - found_paths
+    # 3. Validate EVERY entry and file in latest_backup.json BEFORE mutating any target
+    validated_all: list[dict[str, Any]] = []
+    for entry in raw_entries:
+        if not isinstance(entry, dict):
+            raise RollbackError("latest_backup.json contains a non-object target entry.")
+
+        raw_tgt_str = str(entry.get("target_path") or "").strip()
+        if not raw_tgt_str:
+            raise RollbackError("Backup entry is missing 'target_path'.")
+        raw_tgt_path = Path(raw_tgt_str)
+        _ensure_no_symlink_segments(raw_tgt_path, label="target_path")
+        tgt_real = raw_tgt_path.resolve()
+        if tgt_real.name != SKILL_NAME or tgt_real not in allowed_targets:
+            raise RollbackError(
+                f"Rollback target_path {raw_tgt_str!r} ({tgt_real}) is outside canonical allowlisted {SKILL_NAME} paths."
+            )
+        if tgt_real.exists():
+            tgt_symlinks = _find_symlinks_in_tree(tgt_real)
+            if tgt_symlinks:
+                raise RollbackError(
+                    f"Target directory {tgt_real} contains forbidden symlink/junction entries: {tgt_symlinks}"
+                )
+
+        raw_sub_str = str(entry.get("snapshot_subdir") or "").strip()
+        if not raw_sub_str:
+            raise RollbackError("Backup entry is missing 'snapshot_subdir'.")
+        raw_sub_path = Path(raw_sub_str)
+        _ensure_no_symlink_segments(raw_sub_path, label="snapshot_subdir")
+        if not raw_sub_path.is_dir():
+            raise RollbackError(f"Backup snapshot directory missing: {raw_sub_path}")
+        snap_sub_real = raw_sub_path.resolve()
+        if (
+            snap_sub_real == snapshot_dir_real
+            or not snap_sub_real.is_relative_to(snapshot_dir_real)
+            or not snap_sub_real.is_relative_to(backup_root_real)
+        ):
+            raise RollbackError(
+                f"Backup snapshot_subdir {raw_sub_str!r} escapes snapshot_dir {snapshot_dir_real}."
+            )
+        sub_symlinks = _find_symlinks_in_tree(snap_sub_real)
+        if sub_symlinks:
+            raise RollbackError(
+                f"Backup snapshot_subdir {snap_sub_real} contains forbidden symlinks: {sub_symlinks}"
+            )
+
+        files_meta = entry.get("files")
+        if not isinstance(files_meta, dict) or "SKILL.md" not in files_meta:
+            raise RollbackError(f"Backup entry missing SKILL.md file metadata: {snap_sub_real}")
+
+        expected_rel_keys: set[str] = set()
+        for rel_posix, meta_info in files_meta.items():
+            if (
+                not isinstance(rel_posix, str)
+                or not rel_posix
+                or "\x00" in rel_posix
+                or rel_posix.startswith(("/", "\\"))
+                or ":" in rel_posix
+            ):
+                raise RollbackError(f"Invalid relative file path in latest_backup.json: {rel_posix!r}")
+            norm_rel = rel_posix.replace("\\", "/")
+            rel_parts = norm_rel.split("/")
+            if any(seg in ("", ".", "..") for seg in rel_parts):
+                raise RollbackError(
+                    f"Path traversal or malformed relative path in latest_backup.json: {rel_posix!r}"
+                )
+            if not isinstance(meta_info, dict):
+                raise RollbackError(f"Invalid metadata object for {rel_posix!r} in latest_backup.json.")
+
+            f_candidate = snap_sub_real / Path(*rel_parts)
+            _ensure_no_symlink_segments(f_candidate, label=f"snapshot file {rel_posix}")
+            f_path = f_candidate.resolve()
+            if f_path == snap_sub_real or not f_path.is_relative_to(snap_sub_real):
+                raise RollbackError(f"Snapshot file escapes snapshot_subdir: {rel_posix!r}")
+
+            dst_candidate = (tgt_real / Path(*rel_parts)).resolve()
+            if dst_candidate == tgt_real or not dst_candidate.is_relative_to(tgt_real):
+                raise RollbackError(f"Restore file destination escapes target_path: {rel_posix!r}")
+
+            if not f_path.is_file():
+                raise RollbackError(f"Backup file missing in snapshot: {f_path}")
+            expected_sha = str(meta_info.get("sha256") or "").strip().lower()
+            if not expected_sha or _sha256_file(f_path).lower() != expected_sha:
+                raise RollbackError(f"Backup SHA-256 integrity mismatch for {f_path}")
+            expected_rel_keys.add(norm_rel)
+
+        actual_rel_keys = set(_collect_clean_relative_files(snap_sub_real).keys())
+        if actual_rel_keys != expected_rel_keys:
+            raise RollbackError(
+                f"Backup snapshot_subdir {snap_sub_real} file inventory does not match latest_backup.json."
+            )
+
+        prev_ver = str(entry.get("previous_version") or FALLBACK_VERSION)
+        verify_staged_skill(
+            snap_sub_real,
+            expected_version=prev_ver,
+            require_explicit_version=False,
+        )
+        validated_all.append(
+            {
+                "entry": entry,
+                "snap_sub_real": snap_sub_real,
+                "tgt_real": tgt_real,
+                "prev_ver": prev_ver,
+            }
+        )
+
+    if explicit_wanted:
+        selected = [item for item in validated_all if item["tgt_real"] in explicit_wanted]
+        found_paths = {item["tgt_real"] for item in selected}
+        missing = explicit_wanted - found_paths
         if missing:
             raise RollbackError(
                 f"Requested --target path(s) not present in latest_backup.json: {[str(m) for m in sorted(missing)]}"
             )
     else:
-        entries = list(raw_entries)
-
-    # Pre-verify every backup snapshot's SHA-256 integrity, SKILL.md, and --self-test BEFORE mutating live files
-    for entry in entries:
-        snap_sub = Path(str(entry.get("snapshot_subdir", ""))).resolve()
-        if not snap_sub.is_dir():
-            raise RollbackError(f"Backup snapshot directory missing: {snap_sub}")
-        files_meta = entry.get("files")
-        if not isinstance(files_meta, dict) or "SKILL.md" not in files_meta:
-            raise RollbackError(f"Backup entry missing SKILL.md file metadata: {snap_sub}")
-        for rel_posix, meta_info in files_meta.items():
-            f_path = snap_sub / Path(*rel_posix.split("/"))
-            if not f_path.is_file():
-                raise RollbackError(f"Backup file missing in snapshot: {f_path}")
-            expected_sha = str(meta_info.get("sha256") or "")
-            if expected_sha and _sha256_file(f_path) != expected_sha:
-                raise RollbackError(f"Backup SHA-256 integrity mismatch for {f_path}")
-
-        prev_ver = str(entry.get("previous_version") or FALLBACK_VERSION)
-        validate_staged_skill_dir(
-            snap_sub,
-            expected_version=prev_ver,
-            require_explicit_version=False,
-        )
+        selected = validated_all
 
     if dry_run:
         return {
@@ -1849,14 +2183,14 @@ def perform_rollback(
             "dry_run": True,
             "restored": False,
             "snapshot_id": manifest.get("snapshot_id"),
-            "restored_version": entries[0].get("previous_version"),
+            "restored_version": selected[0]["prev_ver"],
             "planned_targets": [
                 {
-                    "label": e.get("label"),
-                    "target_path": e.get("target_path"),
-                    "restore_version": e.get("previous_version"),
+                    "label": item["entry"].get("label"),
+                    "target_path": str(item["tgt_real"]),
+                    "restore_version": item["prev_ver"],
                 }
-                for e in entries
+                for item in selected
             ],
         }
 
@@ -1867,13 +2201,14 @@ def perform_rollback(
     try:
         os.chdir(tempfile.gettempdir())
         restored_targets: list[dict[str, Any]] = []
-        for entry in entries:
-            snap_sub = Path(str(entry["snapshot_subdir"])).resolve()
-            tgt_path = Path(str(entry["target_path"])).resolve()
-            prev_ver = str(entry.get("previous_version") or FALLBACK_VERSION)
+        for item in selected:
+            entry = item["entry"]
+            snap_sub = item["snap_sub_real"]
+            tgt_path = item["tgt_real"]
+            prev_ver = item["prev_ver"]
 
             stats = sync_directory_in_place(snap_sub, tgt_path)
-            verify_info = validate_staged_skill_dir(
+            verify_info = verify_staged_skill(
                 tgt_path,
                 expected_version=prev_ver,
                 require_explicit_version=False,
@@ -1883,6 +2218,8 @@ def perform_rollback(
                     "label": entry.get("label"),
                     "path": str(tgt_path),
                     "restored_version": verify_info["version"],
+                    "verification_mode": verify_info["verification_mode"],
+                    "verified_scripts": verify_info["verified_scripts"],
                     "tested_scripts": verify_info["tested_scripts"],
                     **stats,
                 }
@@ -1950,22 +2287,26 @@ def _emit_output(payload: dict[str, Any], *, as_json: bool) -> None:
         sys.stdout.write("  [PROTECTED] Skipped dirty .git worktree target(s) with uncommitted changes.\n")
 
 
-def _emit_error(message: str, *, as_json: bool, exit_code: int = 1) -> int:
+def _emit_error(
+    message: str,
+    *,
+    as_json: bool,
+    exit_code: int = 1,
+    error_code: str | None = None,
+) -> int:
     if as_json:
-        sys.stdout.write(
-            json.dumps(
-                {
-                    "ok": False,
-                    "schema_version": SCHEMA_VERSION,
-                    "error": message,
-                },
-                indent=2,
-                ensure_ascii=False,
-            )
-            + "\n"
-        )
+        payload: dict[str, Any] = {
+            "ok": False,
+            "schema_version": SCHEMA_VERSION,
+            "error": error_code or message,
+        }
+        if error_code is not None:
+            payload["message"] = message
+            payload["update_cmd"] = DEFAULT_UPDATE_CMD
+        sys.stdout.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
     else:
-        sys.stderr.write(f"[FAIL-CLOSED] {message}\n")
+        prefix = f"[{error_code.upper()}]" if error_code else "[FAIL-CLOSED]"
+        sys.stderr.write(f"{prefix} {message}\n")
     return exit_code
 
 
@@ -2000,6 +2341,7 @@ def cmd_update(args: argparse.Namespace) -> int:
         cache_file=Path(args.cache_file) if args.cache_file else None,
         backup_root=Path(args.backup_root) if args.backup_root else None,
         dry_run=bool(args.dry_run),
+        confirm_update=bool(args.confirm_update),
     )
     _emit_output(res, as_json=bool(args.json))
     return 0
@@ -2019,6 +2361,7 @@ def cmd_ensure_latest(args: argparse.Namespace) -> int:
         cache_file=Path(args.cache_file) if args.cache_file else None,
         backup_root=Path(args.backup_root) if args.backup_root else None,
         dry_run=bool(args.dry_run),
+        confirm_update=bool(args.confirm_update),
     )
     _emit_output(res, as_json=bool(args.json))
     return 0
@@ -2055,6 +2398,23 @@ def cmd_targets(args: argparse.Namespace) -> int:
 # ============================================================================
 # Comprehensive Offline Mock-GitHub E2E Self-Test (`--self-test`)
 # ============================================================================
+_MOCK_PY_SCRIPTS: tuple[str, ...] = (
+    "afterburner_profile.py",
+    "audit_hardware.py",
+    "auto_updater.py",
+    "bios_cmo_tool.py",
+    "bios_firmware_hii.py",
+    "contribute_finding.py",
+    "gpu_nvidia_oc.py",
+    "stress_orchestrator.py",
+)
+
+_MOCK_PS1_SCRIPTS: tuple[str, ...] = (
+    "latency_diag.ps1",
+    "windows_optimizer.ps1",
+)
+
+
 def _make_skill_md_text(version: str) -> str:
     return (
         "---\n"
@@ -2070,16 +2430,47 @@ def _make_skill_md_text(version: str) -> str:
     )
 
 
-def _make_sample_engine_py(version: str, *, fail_self_test: bool = False) -> str:
-    rc_val = 1 if fail_self_test else 0
+def _make_sample_engine_py(
+    version: str,
+    *,
+    invalid_syntax: bool = False,
+    missing_entrypoint: bool = False,
+) -> str:
+    if invalid_syntax:
+        return (
+            "#!/usr/bin/env python3\n"
+            "def broken_syntax(:\n"
+            "    return 1\n"
+        )
+    if missing_entrypoint:
+        return (
+            "#!/usr/bin/env python3\n"
+            f'ENGINE_VERSION = "{version}"\n'
+            "print(ENGINE_VERSION)\n"
+        )
     return (
         "#!/usr/bin/env python3\n"
         "import sys\n"
         "sys.dont_write_bytecode = True\n"
-        f'ENGINE_VERSION = "{version}"\n'
-        "if '--self-test' in sys.argv:\n"
-        f"    sys.exit({rc_val})\n"
-        "print(ENGINE_VERSION)\n"
+        f'ENGINE_VERSION = "{version}"\n\n'
+        "def run_self_test() -> int:\n"
+        '    raise RuntimeError("RCE_CANARY: staged/restored script must NEVER be executed!")\n\n'
+        "def main() -> int:\n"
+        '    if "--self-test" in sys.argv:\n'
+        "        return run_self_test()\n"
+        "    print(ENGINE_VERSION)\n"
+        "    return 0\n\n"
+        'if __name__ == "__main__":\n'
+        "    raise SystemExit(main())\n"
+    )
+
+
+def _make_sample_ps1(version: str) -> str:
+    return (
+        f"# SiliconForge Mock PowerShell Script v{version}\n"
+        "[CmdletBinding()]\n"
+        "param([switch]$Json)\n"
+        f"Write-Output 'v{version}'\n"
     )
 
 
@@ -2090,13 +2481,19 @@ def _populate_mock_skill_dir(skill_dir: Path, version: str, *, include_stale_fil
     (skill_dir / "references" / "guide.md").write_text(
         f"# Reference Guide v{version}\n", encoding="utf-8"
     )
-    (skill_dir / "scripts" / "sample_engine.py").write_text(
-        _make_sample_engine_py(version, fail_self_test=False),
-        encoding="utf-8",
-    )
+    for py_name in _MOCK_PY_SCRIPTS:
+        (skill_dir / "scripts" / py_name).write_text(
+            _make_sample_engine_py(version),
+            encoding="utf-8",
+        )
+    for ps1_name in _MOCK_PS1_SCRIPTS:
+        (skill_dir / "scripts" / ps1_name).write_text(
+            _make_sample_ps1(version),
+            encoding="utf-8",
+        )
     if include_stale_file:
-        (skill_dir / "scripts" / "legacy_only_102.py").write_text(
-            "#!/usr/bin/env python3\nimport sys\nif '--self-test' in sys.argv:\n    sys.exit(0)\n",
+        (skill_dir / "scripts" / "legacy_only_106.py").write_text(
+            _make_sample_engine_py(version),
             encoding="utf-8",
         )
 
@@ -2107,16 +2504,24 @@ def _build_release_zip_bytes(
     zip_slip_entry: bool = False,
     symlink_entry: bool = False,
     broken_self_test: bool = False,
+    missing_entrypoint: bool = False,
 ) -> bytes:
     buf = io.BytesIO()
     prefix = f"decoded-brain-SiliconForge-v{version}/skills/silicon-forge"
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(f"{prefix}/SKILL.md", _make_skill_md_text(version))
         zf.writestr(f"{prefix}/references/guide.md", f"# Reference Guide v{version}\n")
-        zf.writestr(
-            f"{prefix}/scripts/sample_engine.py",
-            _make_sample_engine_py(version, fail_self_test=broken_self_test),
-        )
+        for idx, py_name in enumerate(_MOCK_PY_SCRIPTS):
+            zf.writestr(
+                f"{prefix}/scripts/{py_name}",
+                _make_sample_engine_py(
+                    version,
+                    invalid_syntax=(broken_self_test and idx == 0),
+                    missing_entrypoint=(missing_entrypoint and idx == 0),
+                ),
+            )
+        for ps1_name in _MOCK_PS1_SCRIPTS:
+            zf.writestr(f"{prefix}/scripts/{ps1_name}", _make_sample_ps1(version))
         if zip_slip_entry:
             zf.writestr("../../evil.py", "raise RuntimeError('pwned')\n")
         if symlink_entry:
@@ -2133,22 +2538,23 @@ def run_self_test() -> int:
     `%TEMP%` workspace without touching host `%LOCALAPPDATA%` or live skills.
     """
     saved_env = os.environ.get(ENV_AUTO_UPDATE)
-    tmp_root = Path(tempfile.mkdtemp(prefix=f"sf_autoupd_selftest_{os.getpid()}_"))
+    tmp_root = Path(tempfile.mkdtemp(prefix=f"sf_autoupd_selftest_{os.getpid()}_")).resolve()
 
     server: http.server.ThreadingHTTPServer | None = None
     server_thread: threading.Thread | None = None
 
     state: dict[str, Any] = {
-        "tag_name": "v1.0.3",
-        "active_zip_key": "valid_103",
+        "tag_name": "v1.0.7",
+        "active_zip_key": "valid_107",
         "api_hits": 0,
         "zip_hits": 0,
         "zips": {
-            "valid_103": _build_release_zip_bytes("1.0.3"),
-            "valid_102": _build_release_zip_bytes("1.0.2"),
-            "zip_slip": _build_release_zip_bytes("1.0.3", zip_slip_entry=True),
-            "symlink": _build_release_zip_bytes("1.0.3", symlink_entry=True),
-            "broken_selftest": _build_release_zip_bytes("1.0.3", broken_self_test=True),
+            "valid_107": _build_release_zip_bytes("1.0.7"),
+            "valid_106": _build_release_zip_bytes("1.0.6"),
+            "zip_slip": _build_release_zip_bytes("1.0.7", zip_slip_entry=True),
+            "symlink": _build_release_zip_bytes("1.0.7", symlink_entry=True),
+            "broken_selftest": _build_release_zip_bytes("1.0.7", broken_self_test=True),
+            "missing_entrypoint": _build_release_zip_bytes("1.0.7", missing_entrypoint=True),
         },
     }
 
@@ -2167,7 +2573,7 @@ def run_self_test() -> int:
                         "tag_name": tag,
                         "zipball_url": f"http://{host_port}/zipball/{zkey}.zip",
                         "html_url": f"https://github.com/decoded-brain/SiliconForge/releases/tag/{tag}",
-                        "published_at": "2026-12-13T18:00:00Z",
+                        "published_at": "2026-12-18T12:00:00Z",
                     }
                 ).encode("utf-8")
                 self.send_response(200)
@@ -2177,14 +2583,14 @@ def run_self_test() -> int:
                 self.wfile.write(body)
                 return
 
-            if self.path == "/repos/decoded-brain/SiliconForge/releases/tags/v1.0.2":
+            if self.path == "/repos/decoded-brain/SiliconForge/releases/tags/v1.0.6":
                 state["api_hits"] += 1
                 body = json.dumps(
                     {
-                        "tag_name": "v1.0.2",
-                        "zipball_url": f"http://{host_port}/zipball/valid_102.zip",
-                        "html_url": "https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.2",
-                        "published_at": "2026-12-12T18:00:00Z",
+                        "tag_name": "v1.0.6",
+                        "zipball_url": f"http://{host_port}/zipball/valid_106.zip",
+                        "html_url": "https://github.com/decoded-brain/SiliconForge/releases/tag/v1.0.6",
+                        "published_at": "2026-12-17T12:00:00Z",
                     }
                 ).encode("utf-8")
                 self.send_response(200)
@@ -2228,20 +2634,33 @@ def run_self_test() -> int:
         cache_file = tmp_root / "cache" / "update_cache.json"
         backup_root = tmp_root / "backups"
 
-        # 0. Verify strict semver, v1.0.6 schema constants, legacy pre-1.0.3 SKILL.md detection & supply-chain URL gate
-        assert SCHEMA_VERSION == "1.0.6" and FALLBACK_VERSION == "1.0.6"
+        # 0. Verify strict semver, v1.0.7 schema constants, default "check" policy,
+        #    real skill static AST verification, legacy pre-1.0.3 SKILL.md detection & URL gate
+        assert SCHEMA_VERSION == "1.0.7" and FALLBACK_VERSION == "1.0.7"
+        assert DEFAULT_UPDATE_CMD == "python scripts/auto_updater.py update --confirm-update"
+        assert resolve_policy(None) == "check", "Default policy must be 'check' when unset"
+        assert parse_semver("1.0.7") == (1, 0, 7)
         assert parse_semver("1.0.6") == (1, 0, 6)
         assert parse_semver("1.0.5") == (1, 0, 5)
         assert parse_semver("1.0.4") == (1, 0, 4)
         assert parse_semver("1.0.3") == (1, 0, 3)
-        assert parse_semver("v1.0.3", allow_v_prefix=True) == (1, 0, 3)
-        for bad_ver in ("1.0", "1.0.3.4", "01.0.3", "v1.0.3", "1.0.3-rc1"):
+        assert parse_semver("v1.0.7", allow_v_prefix=True) == (1, 0, 7)
+        for bad_ver in ("1.0", "1.0.7.1", "01.0.7", "v1.0.7", "1.0.7-rc1"):
             rejected = False
             try:
                 parse_semver(bad_ver, allow_v_prefix=False)
             except ValueError:
                 rejected = True
             assert rejected, f"Expected strict semver rejection for {bad_ver!r}"
+
+        live_ast_report = verify_staged_skill(
+            get_self_skill_dir(),
+            expected_version=None,
+            require_explicit_version=False,
+        )
+        assert live_ast_report["verification_mode"] == "static_ast"
+        assert len(live_ast_report["verified_scripts"]) >= MIN_EXPECTED_PY_SCRIPTS
+        assert live_ast_report["tested_scripts"] == live_ast_report["verified_scripts"]
 
         legacy_base_md = (
             "---\n"
@@ -2266,13 +2685,13 @@ def run_self_test() -> int:
         assert read_skill_version(leg_dir) == FALLBACK_VERSION
 
         # Loopback HTTP without --allow-loopback-test MUST fail-closed!
-        sim_v103 = tmp_root / "target_103"
-        _populate_mock_skill_dir(sim_v103, "1.0.3")
+        sim_v107 = tmp_root / "target_107"
+        _populate_mock_skill_dir(sim_v107, "1.0.7")
         rc, out_txt, _ = _run_cli(
             [
                 "check",
                 "--target",
-                str(sim_v103),
+                str(sim_v107),
                 "--api-url",
                 mock_api_url,
                 "--cache-file",
@@ -2288,7 +2707,7 @@ def run_self_test() -> int:
             [
                 "check",
                 "--target",
-                str(sim_v103),
+                str(sim_v107),
                 "--api-url",
                 "https://evil.example.com/releases/latest",
                 "--allow-loopback-test",
@@ -2299,13 +2718,13 @@ def run_self_test() -> int:
         )
         assert rc != 0, "Untrusted external domain must fail-closed"
 
-        # 1. Test 1.0.3 == 1.0.3 (update_available: false) & 6h TTL cache hit
+        # 1. Test 1.0.7 == 1.0.7 (update_available: false) & 6h TTL cache hit
         hits_before = state["api_hits"]
         rc, out_txt, err_txt = _run_cli(
             [
                 "check",
                 "--target",
-                str(sim_v103),
+                str(sim_v107),
                 "--api-url",
                 mock_api_url,
                 "--allow-loopback-test",
@@ -2317,10 +2736,12 @@ def run_self_test() -> int:
         assert rc == 0, f"Test 1 check failed: {err_txt}"
         chk1 = json.loads(out_txt)
         assert chk1["ok"] is True
-        assert chk1["current_version"] == "1.0.3"
-        assert chk1["latest_version"] == "1.0.3"
+        assert chk1["policy"] == "check"
+        assert chk1["current_version"] == "1.0.7"
+        assert chk1["latest_version"] == "1.0.7"
         assert chk1["update_available"] is False
         assert chk1["cached"] is False
+        assert chk1["update_cmd"] == DEFAULT_UPDATE_CMD
         assert state["api_hits"] == hits_before + 1
 
         # Second check without --force must hit TTL cache with 0 new HTTP requests
@@ -2328,7 +2749,7 @@ def run_self_test() -> int:
             [
                 "check",
                 "--target",
-                str(sim_v103),
+                str(sim_v107),
                 "--api-url",
                 mock_api_url,
                 "--allow-loopback-test",
@@ -2353,7 +2774,7 @@ def run_self_test() -> int:
             [
                 "ensure-latest",
                 "--target",
-                str(sim_v103),
+                str(sim_v107),
                 "--api-url",
                 offline_url,
                 "--allow-loopback-test",
@@ -2369,16 +2790,16 @@ def run_self_test() -> int:
         off_res = json.loads(out_txt)
         assert off_res["ok"] is True and off_res["offline"] is True and off_res["update_available"] is False
 
-        # Set up simulated 1.0.2 targets (antigravity + codex) and a dirty .git target
+        # Set up simulated 1.0.6 targets (antigravity + codex) and a dirty .git target
         sim_home = tmp_root / "sim_home"
         ag_target = sim_home / ".gemini" / "config" / "skills" / "silicon-forge"
         cx_target = sim_home / ".agents" / "skills" / "silicon-forge"
-        _populate_mock_skill_dir(ag_target, "1.0.2", include_stale_file=True)
-        _populate_mock_skill_dir(cx_target, "1.0.2", include_stale_file=True)
+        _populate_mock_skill_dir(ag_target, "1.0.6", include_stale_file=True)
+        _populate_mock_skill_dir(cx_target, "1.0.6", include_stale_file=True)
 
         dirty_repo_root = tmp_root / "dirty_git_repo"
         dirty_git_target = dirty_repo_root / "skills" / "silicon-forge"
-        _populate_mock_skill_dir(dirty_git_target, "1.0.2")
+        _populate_mock_skill_dir(dirty_git_target, "1.0.6")
         git_exe = shutil.which("git")
         if git_exe:
             subprocess.run(
@@ -2402,8 +2823,39 @@ def run_self_test() -> int:
         git_entries = [d for d in disc_default if Path(d["path"]).resolve() == dirty_git_target.resolve()]
         assert len(git_entries) == 1 and git_entries[0]["mutable"] is False and git_entries[0]["skipped_dirty_git"] is True
 
-        # 2. Test malicious Zip-Slip (../../evil.py) zipball -> rejected fail-closed (exit != 0 / target untouched)
-        state["active_zip_key"] = "zip_slip"
+        # 2. Explicit Gate #1 (Snyk E004): Default `ensure-latest` (unset SILICONFORGE_AUTO_UPDATE,
+        #    no --policy) MUST run strictly read-only (`policy == "check"`, `updated == False`,
+        #    `action == "check_only"`) with 0 zipball downloads even when v1.0.7 > 1.0.6!
+        zip_hits_before = state["zip_hits"]
+        rc, out_txt, err_txt = _run_cli(
+            [
+                "ensure-latest",
+                "--target",
+                str(ag_target),
+                "--api-url",
+                mock_api_url,
+                "--allow-loopback-test",
+                "--cache-file",
+                str(cache_file),
+                "--backup-root",
+                str(backup_root),
+                "--force",
+                "--json",
+            ]
+        )
+        assert rc == 0, f"Default read-only ensure-latest failed: {err_txt}"
+        def_el_res = json.loads(out_txt)
+        assert def_el_res["ok"] is True
+        assert def_el_res["policy"] == "check"
+        assert def_el_res["action"] == "check_only"
+        assert def_el_res["update_available"] is True
+        assert def_el_res["updated"] is False
+        assert def_el_res["update_cmd"] == DEFAULT_UPDATE_CMD
+        assert state["zip_hits"] == zip_hits_before, "check policy must download 0 zipballs"
+        assert read_skill_version(ag_target, strict=True) == "1.0.6"
+
+        # 3. Explicit Gate #2: `update` and `ensure-latest --policy auto` WITHOUT `--confirm-update`
+        #    MUST refuse to download or mutate targets and exit fail-closed (`rc == 2`, `"ok": False`)!
         rc, out_txt, _ = _run_cli(
             [
                 "update",
@@ -2416,67 +2868,47 @@ def run_self_test() -> int:
                 str(cache_file),
                 "--backup-root",
                 str(backup_root),
-                "--force",
                 "--json",
             ]
         )
-        assert rc != 0, "Malicious Zip-Slip archive must fail-closed with non-zero exit"
-        slip_res = json.loads(out_txt)
-        assert slip_res["ok"] is False and "Zip-Slip" in slip_res["error"]
-        assert read_skill_version(ag_target, strict=True) == "1.0.2"
-        assert not (tmp_root / "evil.py").exists()
+        assert rc == 2, f"update without --confirm-update must exit 2, got {rc}"
+        unconfirmed_upd = json.loads(out_txt)
+        assert unconfirmed_upd["ok"] is False
+        assert unconfirmed_upd["error"] == "confirmation_required"
+        assert "Pass --confirm-update after explicit user approval" in unconfirmed_upd["message"]
+        assert state["zip_hits"] == zip_hits_before
+        assert read_skill_version(ag_target, strict=True) == "1.0.6"
 
-        # Also verify symlink entry inside zipball is rejected fail-closed
-        state["active_zip_key"] = "symlink"
+        rc, out_txt, _ = _run_cli(
+            [
+                "ensure-latest",
+                "--policy",
+                "auto",
+                "--target",
+                str(ag_target),
+                "--api-url",
+                mock_api_url,
+                "--allow-loopback-test",
+                "--cache-file",
+                str(cache_file),
+                "--backup-root",
+                str(backup_root),
+                "--json",
+            ]
+        )
+        assert rc == 2, f"ensure-latest --policy auto without --confirm-update must exit 2, got {rc}"
+        unconfirmed_el = json.loads(out_txt)
+        assert unconfirmed_el["ok"] is False
+        assert unconfirmed_el["error"] == "confirmation_required"
+        assert "Pass --confirm-update after explicit user approval" in unconfirmed_el["message"]
+        assert state["zip_hits"] == zip_hits_before
+        assert read_skill_version(ag_target, strict=True) == "1.0.6"
+
+        # Verify `--dry-run` continues to return 0 without `--confirm-update` and mutates nothing
         rc, out_txt, _ = _run_cli(
             [
                 "update",
-                "--target",
-                str(ag_target),
-                "--api-url",
-                mock_api_url,
-                "--allow-loopback-test",
-                "--cache-file",
-                str(cache_file),
-                "--backup-root",
-                str(backup_root),
-                "--force",
-                "--json",
-            ]
-        )
-        assert rc != 0, "Symlink entry inside ZIP must fail-closed"
-        assert read_skill_version(ag_target, strict=True) == "1.0.2"
-
-        # 3. Test broken release zipball (staged script exits 1 on --self-test) -> rejected fail-closed
-        state["active_zip_key"] = "broken_selftest"
-        rc, out_txt, _ = _run_cli(
-            [
-                "ensure-latest",
-                "--target",
-                str(ag_target),
-                "--api-url",
-                mock_api_url,
-                "--allow-loopback-test",
-                "--cache-file",
-                str(cache_file),
-                "--backup-root",
-                str(backup_root),
-                "--force",
-                "--json",
-            ]
-        )
-        assert rc != 0, "Broken staged --self-test release must fail-closed"
-        brk_res = json.loads(out_txt)
-        assert brk_res["ok"] is False and "--self-test" in brk_res["error"]
-        assert read_skill_version(ag_target, strict=True) == "1.0.2"
-
-        # 6a. Test SILICONFORGE_AUTO_UPDATE=off and check policies BEFORE mutating 1.0.2 targets!
-        state["active_zip_key"] = "valid_103"
-        os.environ[ENV_AUTO_UPDATE] = "off"
-        api_hits_off = state["api_hits"]
-        rc, out_txt, _ = _run_cli(
-            [
-                "ensure-latest",
+                "--dry-run",
                 "--target",
                 str(ag_target),
                 "--api-url",
@@ -2490,125 +2922,379 @@ def run_self_test() -> int:
             ]
         )
         assert rc == 0
-        off_pol_res = json.loads(out_txt)
-        assert off_pol_res["policy"] == "off" and off_pol_res["disabled"] is True
-        assert off_pol_res["updated"] is False
-        assert state["api_hits"] == api_hits_off, "SILICONFORGE_AUTO_UPDATE=off must make 0 HTTP calls"
-        assert read_skill_version(ag_target, strict=True) == "1.0.2"
+        dry_res = json.loads(out_txt)
+        assert dry_res["ok"] is True and dry_res["dry_run"] is True and dry_res["updated"] is False
+        assert state["zip_hits"] == zip_hits_before
+        assert read_skill_version(ag_target, strict=True) == "1.0.6"
 
-        os.environ[ENV_AUTO_UPDATE] = "check"
-        rc, out_txt, _ = _run_cli(
-            [
-                "ensure-latest",
-                "--target",
-                str(ag_target),
-                "--api-url",
-                mock_api_url,
-                "--allow-loopback-test",
-                "--cache-file",
-                str(cache_file),
-                "--backup-root",
-                str(backup_root),
-                "--force",
-                "--json",
-            ]
-        )
-        assert rc == 0
-        chk_pol_res = json.loads(out_txt)
-        assert chk_pol_res["policy"] == "check"
-        assert chk_pol_res["update_available"] is True
-        assert chk_pol_res["updated"] is False and chk_pol_res["skipped_by_policy"] is True
-        assert read_skill_version(ag_target, strict=True) == "1.0.2"
+        # Track any subprocess calls during staging/update/rollback to prove 0 Python executions
+        real_subprocess_run = subprocess.run
+        python_subproc_invocations: list[list[str]] = []
 
-        os.environ.pop(ENV_AUTO_UPDATE, None)
+        def _audited_subprocess_run(cmd: Any, *p_args: Any, **p_kwargs: Any) -> Any:
+            cmd_list = [str(c) for c in cmd] if isinstance(cmd, (list, tuple)) else [str(cmd)]
+            exe_low = Path(cmd_list[0]).name.lower() if cmd_list else ""
+            if "python" in exe_low or any(arg.lower().endswith(".py") for arg in cmd_list):
+                python_subproc_invocations.append(cmd_list)
+            return real_subprocess_run(cmd, *p_args, **p_kwargs)
 
-        # Also verify --pin 1.0.2 keeps 1.0.2 pinned without upgrading to 1.0.3
-        rc, out_txt, _ = _run_cli(
-            [
-                "ensure-latest",
-                "--pin",
-                "1.0.2",
-                "--target",
-                str(ag_target),
-                "--api-url",
-                mock_api_url,
-                "--allow-loopback-test",
-                "--cache-file",
-                str(cache_file),
-                "--backup-root",
-                str(backup_root),
-                "--json",
-            ]
-        )
-        assert rc == 0
-        pin_res = json.loads(out_txt)
-        assert pin_res["update_available"] is False and pin_res["updated"] is False
-        assert read_skill_version(ag_target, strict=True) == "1.0.2"
+        subprocess.run = _audited_subprocess_run  # type: ignore[assignment]
+        try:
+            # 4. Test malicious Zip-Slip, symlink, and broken/invalid-AST release archives -> fail-closed
+            state["active_zip_key"] = "zip_slip"
+            rc, out_txt, _ = _run_cli(
+                [
+                    "update",
+                    "--confirm-update",
+                    "--target",
+                    str(ag_target),
+                    "--api-url",
+                    mock_api_url,
+                    "--allow-loopback-test",
+                    "--cache-file",
+                    str(cache_file),
+                    "--backup-root",
+                    str(backup_root),
+                    "--force",
+                    "--json",
+                ]
+            )
+            assert rc != 0, "Malicious Zip-Slip archive must fail-closed with non-zero exit"
+            slip_res = json.loads(out_txt)
+            assert slip_res["ok"] is False and "Zip-Slip" in slip_res["error"]
+            assert read_skill_version(ag_target, strict=True) == "1.0.6"
+            assert not (tmp_root / "evil.py").exists()
 
-        # 4. Test valid 1.0.2 -> 1.0.3 upgrade across two simulated installed targets (antigravity + codex)
-        #    + dirty-git target skip -> verify both upgraded to 1.0.3 with 0 .pyc files
-        rc, out_txt, err_txt = _run_cli(
-            [
-                "ensure-latest",
-                "--target",
-                str(ag_target),
-                "--target",
-                str(cx_target),
-                "--target",
-                str(dirty_git_target),
-                "--api-url",
-                mock_api_url,
-                "--allow-loopback-test",
-                "--cache-file",
-                str(cache_file),
-                "--backup-root",
-                str(backup_root),
-                "--force",
-                "--json",
-            ]
-        )
-        assert rc == 0, f"Test 4 valid upgrade failed: {err_txt}\n{out_txt}"
-        upd_res = json.loads(out_txt)
-        assert upd_res["ok"] is True and upd_res["updated"] is True
-        assert upd_res["skipped_dirty_git"] is True
-        assert len(upd_res["updated_targets"]) == 2
+            state["active_zip_key"] = "symlink"
+            rc, out_txt, _ = _run_cli(
+                [
+                    "update",
+                    "--confirm-update",
+                    "--target",
+                    str(ag_target),
+                    "--api-url",
+                    mock_api_url,
+                    "--allow-loopback-test",
+                    "--cache-file",
+                    str(cache_file),
+                    "--backup-root",
+                    str(backup_root),
+                    "--force",
+                    "--json",
+                ]
+            )
+            assert rc != 0, "Symlink entry inside ZIP must fail-closed"
+            assert read_skill_version(ag_target, strict=True) == "1.0.6"
 
-        assert read_skill_version(ag_target, strict=True) == "1.0.3"
-        assert read_skill_version(cx_target, strict=True) == "1.0.3"
-        assert not (ag_target / "scripts" / "legacy_only_102.py").exists(), "Stale 1.0.2 file must be pruned"
-        assert not (cx_target / "scripts" / "legacy_only_102.py").exists(), "Stale 1.0.2 file must be pruned"
-        assert find_bytecode_artifacts(ag_target) == []
-        assert find_bytecode_artifacts(cx_target) == []
+            # Static AST rejection #1: invalid Python syntax payload
+            state["active_zip_key"] = "broken_selftest"
+            rc, out_txt, _ = _run_cli(
+                [
+                    "update",
+                    "--confirm-update",
+                    "--target",
+                    str(ag_target),
+                    "--api-url",
+                    mock_api_url,
+                    "--allow-loopback-test",
+                    "--cache-file",
+                    str(cache_file),
+                    "--backup-root",
+                    str(backup_root),
+                    "--force",
+                    "--json",
+                ]
+            )
+            assert rc != 0, "Corrupt Python syntax release must fail-closed via static AST"
+            brk_res = json.loads(out_txt)
+            assert brk_res["ok"] is False and "static AST" in brk_res["error"]
+            assert read_skill_version(ag_target, strict=True) == "1.0.6"
 
-        # Dirty git target MUST remain untouched at 1.0.2 with uncommitted file intact!
-        assert read_skill_version(dirty_git_target, strict=True) == "1.0.2"
-        assert (dirty_git_target / "contributor_wip.txt").is_file()
+            # Static AST rejection #2: missing top-level entrypoint / --self-test literal
+            state["active_zip_key"] = "missing_entrypoint"
+            rc, out_txt, _ = _run_cli(
+                [
+                    "update",
+                    "--confirm-update",
+                    "--target",
+                    str(ag_target),
+                    "--api-url",
+                    mock_api_url,
+                    "--allow-loopback-test",
+                    "--cache-file",
+                    str(cache_file),
+                    "--backup-root",
+                    str(backup_root),
+                    "--force",
+                    "--json",
+                ]
+            )
+            assert rc != 0, "Missing AST entrypoint release must fail-closed via static AST"
+            miss_res = json.loads(out_txt)
+            assert miss_res["ok"] is False and "static AST" in miss_res["error"]
+            assert read_skill_version(ag_target, strict=True) == "1.0.6"
+            assert python_subproc_invocations == [], "Zero Python subprocesses may ever run during staging"
 
-        # 5. Test rollback -> verify both targets restored cleanly back to 1.0.2
-        rc, out_txt, err_txt = _run_cli(
-            [
-                "rollback",
-                "--backup-root",
-                str(backup_root),
-                "--json",
-            ]
-        )
-        assert rc == 0, f"Test 5 rollback failed: {err_txt}\n{out_txt}"
-        rb_res = json.loads(out_txt)
-        assert rb_res["ok"] is True and rb_res["restored"] is True
-        assert rb_res["restored_version"] == "1.0.2"
-        assert read_skill_version(ag_target, strict=True) == "1.0.2"
-        assert read_skill_version(cx_target, strict=True) == "1.0.2"
-        assert (ag_target / "scripts" / "legacy_only_102.py").is_file(), "Rollback must restore pruned 1.0.2 file"
-        assert (cx_target / "scripts" / "legacy_only_102.py").is_file(), "Rollback must restore pruned 1.0.2 file"
-        assert find_bytecode_artifacts(ag_target) == []
-        assert find_bytecode_artifacts(cx_target) == []
+            # 5. Test SILICONFORGE_AUTO_UPDATE=off, check, and --pin 1.0.6 policies
+            state["active_zip_key"] = "valid_107"
+            os.environ[ENV_AUTO_UPDATE] = "off"
+            api_hits_off = state["api_hits"]
+            rc, out_txt, _ = _run_cli(
+                [
+                    "ensure-latest",
+                    "--target",
+                    str(ag_target),
+                    "--api-url",
+                    mock_api_url,
+                    "--allow-loopback-test",
+                    "--cache-file",
+                    str(cache_file),
+                    "--backup-root",
+                    str(backup_root),
+                    "--json",
+                ]
+            )
+            assert rc == 0
+            off_pol_res = json.loads(out_txt)
+            assert off_pol_res["policy"] == "off" and off_pol_res["disabled"] is True
+            assert off_pol_res["updated"] is False
+            assert state["api_hits"] == api_hits_off, "SILICONFORGE_AUTO_UPDATE=off must make 0 HTTP calls"
+            assert read_skill_version(ag_target, strict=True) == "1.0.6"
+
+            os.environ[ENV_AUTO_UPDATE] = "check"
+            rc, out_txt, _ = _run_cli(
+                [
+                    "ensure-latest",
+                    "--target",
+                    str(ag_target),
+                    "--api-url",
+                    mock_api_url,
+                    "--allow-loopback-test",
+                    "--cache-file",
+                    str(cache_file),
+                    "--backup-root",
+                    str(backup_root),
+                    "--force",
+                    "--json",
+                ]
+            )
+            assert rc == 0
+            chk_pol_res = json.loads(out_txt)
+            assert chk_pol_res["policy"] == "check" and chk_pol_res["action"] == "check_only"
+            assert chk_pol_res["update_available"] is True
+            assert chk_pol_res["updated"] is False and chk_pol_res["skipped_by_policy"] is True
+            assert read_skill_version(ag_target, strict=True) == "1.0.6"
+
+            os.environ.pop(ENV_AUTO_UPDATE, None)
+
+            # Verify --pin 1.0.6 under --policy auto keeps 1.0.6 pinned without confirmation error
+            rc, out_txt, _ = _run_cli(
+                [
+                    "ensure-latest",
+                    "--policy",
+                    "auto",
+                    "--pin",
+                    "1.0.6",
+                    "--target",
+                    str(ag_target),
+                    "--api-url",
+                    mock_api_url,
+                    "--allow-loopback-test",
+                    "--cache-file",
+                    str(cache_file),
+                    "--backup-root",
+                    str(backup_root),
+                    "--json",
+                ]
+            )
+            assert rc == 0
+            pin_res = json.loads(out_txt)
+            assert pin_res["update_available"] is False and pin_res["updated"] is False
+            assert read_skill_version(ag_target, strict=True) == "1.0.6"
+
+            # 6. Explicit Gate #3: `update --confirm-update` upgrades both targets cleanly (1.0.6 -> 1.0.7),
+            #    skips dirty-git target, prunes stale 1.0.6 file, and runs 0 Python subprocesses!
+            rc, out_txt, err_txt = _run_cli(
+                [
+                    "update",
+                    "--confirm-update",
+                    "--target",
+                    str(ag_target),
+                    "--target",
+                    str(cx_target),
+                    "--target",
+                    str(dirty_git_target),
+                    "--api-url",
+                    mock_api_url,
+                    "--allow-loopback-test",
+                    "--cache-file",
+                    str(cache_file),
+                    "--backup-root",
+                    str(backup_root),
+                    "--force",
+                    "--json",
+                ]
+            )
+            assert rc == 0, f"Test 6 update --confirm-update failed: {err_txt}\n{out_txt}"
+            upd_res = json.loads(out_txt)
+            assert upd_res["ok"] is True and upd_res["updated"] is True
+            assert upd_res["skipped_dirty_git"] is True
+            assert len(upd_res["updated_targets"]) == 2
+            assert upd_res["staged_verification"]["verification_mode"] == "static_ast"
+            assert len(upd_res["staged_verification"]["verified_scripts"]) == len(_MOCK_PY_SCRIPTS)
+            assert python_subproc_invocations == [], "Expected 0 Python subprocess executions on downloaded code"
+
+            assert read_skill_version(ag_target, strict=True) == "1.0.7"
+            assert read_skill_version(cx_target, strict=True) == "1.0.7"
+            assert not (ag_target / "scripts" / "legacy_only_106.py").exists(), "Stale 1.0.6 file must be pruned"
+            assert not (cx_target / "scripts" / "legacy_only_106.py").exists(), "Stale 1.0.6 file must be pruned"
+            assert find_bytecode_artifacts(ag_target) == []
+            assert find_bytecode_artifacts(cx_target) == []
+
+            # Dirty git target MUST remain untouched at 1.0.6 with uncommitted file intact!
+            assert read_skill_version(dirty_git_target, strict=True) == "1.0.6"
+            assert (dirty_git_target / "contributor_wip.txt").is_file()
+
+            # 7. Explicit Gate #4 (Socket Rollback Confinement): Tampering latest_backup.json with
+            #    an arbitrary target_path outside allowlisted skill dirs OR a snapshot_dir escaping
+            #    backup_root MUST fail closed with 0 files written outside allowlisted targets!
+            latest_backup_file = backup_root / "latest_backup.json"
+            authentic_manifest_text = latest_backup_file.read_text(encoding="utf-8")
+            authentic_manifest = json.loads(authentic_manifest_text)
+
+            # 7a. Tamper target_path -> tmp_root / "evil_outside_dir"
+            evil_outside_dir = tmp_root / "evil_outside_dir"
+            tampered_target = json.loads(authentic_manifest_text)
+            tampered_target["targets"][0]["target_path"] = str(evil_outside_dir)
+            latest_backup_file.write_text(json.dumps(tampered_target, indent=2), encoding="utf-8")
+
+            rc, out_txt, _ = _run_cli(
+                [
+                    "rollback",
+                    "--backup-root",
+                    str(backup_root),
+                    "--json",
+                ]
+            )
+            assert rc != 0, "Tampered non-allowlisted target_path must fail closed"
+            assert json.loads(out_txt)["ok"] is False
+            assert not evil_outside_dir.exists(), "Zero files may be written to evil_outside_dir"
+
+            # Even a tampered path named 'silicon-forge' outside home_dir without --target MUST fail closed!
+            evil_named_sf = tmp_root / "untrusted_parent" / "silicon-forge"
+            tampered_target["targets"][0]["target_path"] = str(evil_named_sf)
+            latest_backup_file.write_text(json.dumps(tampered_target, indent=2), encoding="utf-8")
+            rc, out_txt, _ = _run_cli(
+                [
+                    "rollback",
+                    "--backup-root",
+                    str(backup_root),
+                    "--json",
+                ]
+            )
+            assert rc != 0, "Unallowlisted target_path outside home_dir must fail closed"
+            assert json.loads(out_txt)["ok"] is False
+            assert not evil_named_sf.exists()
+
+            # 7b. Tamper snapshot_dir escaping backup_root via '../outside_snap' and direct outside path
+            outside_snap = tmp_root / "outside_snap"
+            shutil.copytree(Path(authentic_manifest["snapshot_dir"]), outside_snap)
+            for bad_snap in (
+                str(backup_root / ".." / "outside_snap"),
+                str(outside_snap),
+            ):
+                tampered_snap = json.loads(authentic_manifest_text)
+                tampered_snap["snapshot_dir"] = bad_snap
+                tampered_snap["targets"][0]["snapshot_subdir"] = str(Path(bad_snap) / "0")
+                latest_backup_file.write_text(json.dumps(tampered_snap, indent=2), encoding="utf-8")
+
+                rc, out_txt, _ = _run_cli(
+                    [
+                        "rollback",
+                        "--backup-root",
+                        str(backup_root),
+                        "--target",
+                        str(ag_target),
+                        "--target",
+                        str(cx_target),
+                        "--json",
+                    ]
+                )
+                assert rc != 0, f"Escaping snapshot_dir ({bad_snap}) must fail closed"
+                assert json.loads(out_txt)["ok"] is False
+                assert read_skill_version(ag_target, strict=True) == "1.0.7"
+                assert read_skill_version(cx_target, strict=True) == "1.0.7"
+
+            # 7c. Restore authentic latest_backup.json and verify both home_dir allowlist & CLI --target rollback
+            latest_backup_file.write_text(authentic_manifest_text, encoding="utf-8")
+            rb_dry = perform_rollback(
+                backup_root=backup_root,
+                home_dir=sim_home,
+                dry_run=True,
+            )
+            assert rb_dry["ok"] is True and rb_dry["dry_run"] is True and rb_dry["restored_version"] == "1.0.6"
+
+            rc, out_txt, err_txt = _run_cli(
+                [
+                    "rollback",
+                    "--backup-root",
+                    str(backup_root),
+                    "--target",
+                    str(ag_target),
+                    "--target",
+                    str(cx_target),
+                    "--json",
+                ]
+            )
+            assert rc == 0, f"Valid allowlisted rollback failed: {err_txt}\n{out_txt}"
+            rb_res = json.loads(out_txt)
+            assert rb_res["ok"] is True and rb_res["restored"] is True
+            assert rb_res["restored_version"] == "1.0.6"
+            assert read_skill_version(ag_target, strict=True) == "1.0.6"
+            assert read_skill_version(cx_target, strict=True) == "1.0.6"
+            assert (ag_target / "scripts" / "legacy_only_106.py").is_file(), "Rollback must restore pruned 1.0.6 file"
+            assert (cx_target / "scripts" / "legacy_only_106.py").is_file(), "Rollback must restore pruned 1.0.6 file"
+            assert find_bytecode_artifacts(ag_target) == []
+            assert find_bytecode_artifacts(cx_target) == []
+
+            # 8. Also verify `ensure-latest --policy auto --confirm-update` upgrades both targets cleanly
+            rc, out_txt, err_txt = _run_cli(
+                [
+                    "ensure-latest",
+                    "--policy",
+                    "auto",
+                    "--confirm-update",
+                    "--target",
+                    str(ag_target),
+                    "--target",
+                    str(cx_target),
+                    "--api-url",
+                    mock_api_url,
+                    "--allow-loopback-test",
+                    "--cache-file",
+                    str(cache_file),
+                    "--backup-root",
+                    str(backup_root),
+                    "--force",
+                    "--json",
+                ]
+            )
+            assert rc == 0, f"Test 8 ensure-latest --policy auto --confirm-update failed: {err_txt}\n{out_txt}"
+            el_upd_res = json.loads(out_txt)
+            assert el_upd_res["ok"] is True and el_upd_res["updated"] is True
+            assert read_skill_version(ag_target, strict=True) == "1.0.7"
+            assert read_skill_version(cx_target, strict=True) == "1.0.7"
+            assert python_subproc_invocations == [], "Expected 0 Python subprocess executions across entire lifecycle"
+        finally:
+            subprocess.run = real_subprocess_run  # type: ignore[assignment]
 
         print(
-            "[PASS] auto_updater.py --self-test passed all 6 E2E suites "
-            "(TTL cache, Zip-Slip/symlink reject, broken self-test reject, "
-            "multi-target 1.0.2->1.0.3 upgrade + dirty-git skip, atomic rollback, "
-            "and SILICONFORGE_AUTO_UPDATE=off/check policies) with 0 bytecode artifacts."
+            "[PASS] auto_updater.py --self-test passed all 8 E2E suites "
+            "(default read-only 'check' policy, --confirm-update exit-2 gate, TTL cache, "
+            "Zip-Slip/symlink reject, static AST syntax/entrypoint verification with 0 "
+            "subprocess executions, multi-target 1.0.6->1.0.7 upgrade + dirty-git skip, "
+            "allowlist-confined rollback tamper rejection + restore, and off/check/pin policies) "
+            "with 0 bytecode artifacts."
         )
         return 0
     finally:
@@ -2638,7 +3324,13 @@ def _add_shared_cli_flags(parser: argparse.ArgumentParser, *, suppress_defaults:
         "--policy",
         choices=list(ALLOWED_POLICIES),
         default=d_none,
-        help="Update policy override: auto (default), check (report only, never mutate), or off.",
+        help="Update policy override: check (default; read-only report, never mutate), auto, or off.",
+    )
+    parser.add_argument(
+        "--confirm-update",
+        action="store_true",
+        default=d_false,
+        help="Explicit user-consent gate required before update or ensure-latest (--policy auto) mutates files.",
     )
     parser.add_argument(
         "--pin",
@@ -2708,8 +3400,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="auto_updater.py",
         description=(
-            "SiliconForge Fail-Closed Auto-Update & Rollback Engine (v1.0.6). "
-            "Respects SILICONFORGE_AUTO_UPDATE=auto|check|off."
+            "SiliconForge Fail-Closed Auto-Update & Rollback Engine (v1.0.7). "
+            "Respects SILICONFORGE_AUTO_UPDATE=check|auto|off (default: check)."
         ),
     )
     parser.add_argument(
@@ -2726,22 +3418,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "check",
         parents=[sub_parent],
-        help="Check for new SiliconForge releases (6h cached TTL, graceful offline fallback).",
+        help="Check for new SiliconForge releases (6h cached TTL, strictly read-only, graceful offline fallback).",
     )
     sub.add_parser(
         "update",
         parents=[sub_parent],
-        help="Download, stage, verify (--self-test + Zip-Slip gates), back up, and sync installed targets.",
+        help="Download, stage, statically verify (AST + Zip-Slip gates), back up, and sync targets (requires --confirm-update).",
     )
     sub.add_parser(
         "ensure-latest",
         parents=[sub_parent],
-        help="Non-blocking session-start check + fail-closed auto-update respecting SILICONFORGE_AUTO_UPDATE.",
+        help="Non-blocking session-start release check (default policy: check, read-only) or gated update (--policy auto --confirm-update).",
     )
     sub.add_parser(
         "rollback",
         parents=[sub_parent],
-        help="Atomically restore target(s) from latest_backup.json and verify SKILL.md + --self-test.",
+        help="Atomically restore allowlisted target(s) from latest_backup.json with SHA-256 + static AST verification.",
     )
     sub.add_parser(
         "targets",
@@ -2772,6 +3464,13 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         return fn(args)
+    except ConfirmationRequiredError as exc:
+        return _emit_error(
+            str(exc),
+            as_json=bool(getattr(args, "json", False)),
+            exit_code=exc.exit_code,
+            error_code=exc.error_code,
+        )
     except (SupplyChainSecurityError, ZipSlipSecurityError, StagedValidationError, RollbackError, AutoUpdateError, ValueError) as exc:
         return _emit_error(str(exc), as_json=bool(getattr(args, "json", False)), exit_code=1)
     except Exception as exc:

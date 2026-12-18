@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SiliconForge Read-Only Hardware, Topology, Network & Anti-Pattern Reconnaissance CLI (v1.0.6).
+SiliconForge Read-Only Hardware, Topology, Network & Anti-Pattern Reconnaissance CLI (v1.0.7).
 
 Strictly read-only, zero-dependency Python 3 stdlib hardware probe for Windows 10/11.
 Collects CPU architecture, zero-elevation XState AVX-512 enablement & 3D V-Cache 4-pillar
@@ -45,8 +45,8 @@ try:
 except Exception:
     _auto_updater = None  # type: ignore[assignment]
 
-SCHEMA_VERSION = "1.0.6"
-SKILL_UPDATE_CMD = "python scripts/auto_updater.py ensure-latest"
+SCHEMA_VERSION = "1.0.7"
+SKILL_UPDATE_CMD = "python scripts/auto_updater.py update --confirm-update"
 
 # Win32 XState & ProcessorFeature constants:
 # NOTE: Never pass 49 to IsProcessorFeaturePresent() for AVX-512 on x64 Windows — 49 is
@@ -2377,7 +2377,7 @@ def query_skill_update_status(
     except Exception:
         pass
     raw_policy = os.environ.get("SILICONFORGE_AUTO_UPDATE", "").strip().lower()
-    policy = raw_policy if raw_policy in ("auto", "check", "off") else ("auto" if not raw_policy else "check")
+    policy = raw_policy if raw_policy in ("auto", "check", "off") else "check"
     return {
         "current_version": SCHEMA_VERSION,
         "latest_version": None,
@@ -3404,7 +3404,8 @@ class _AuditHardwareSelfTests(unittest.TestCase):
         self.assertTrue(any("INSECURE_NPCAP" in w for w in npcap_net["transport_warnings"]))
 
     def test_schema_version_and_skill_update_probe(self) -> None:
-        self.assertEqual(SCHEMA_VERSION, "1.0.6")
+        self.assertEqual(SCHEMA_VERSION, "1.0.7")
+        self.assertEqual(SKILL_UPDATE_CMD, "python scripts/auto_updater.py update --confirm-update")
         with tempfile.TemporaryDirectory(prefix="sf_audit_upd_test_") as tmp_str:
             tmp_dir = Path(tmp_str)
             mock_skill = tmp_dir / "silicon-forge"
@@ -3414,13 +3415,13 @@ class _AuditHardwareSelfTests(unittest.TestCase):
                 "name: silicon-forge\n"
                 'description: "SiliconForge test skill"\n'
                 "metadata:\n"
-                '  version: "1.0.6"\n'
+                '  version: "1.0.7"\n'
                 "---\n",
                 encoding="utf-8",
             )
             cache_path = tmp_dir / "update_cache.json"
 
-            # 1. Unreachable offline endpoint must never raise and must report update_available=False
+            # 1. Unreachable offline endpoint must never raise and must report update_available=False + policy="check"
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.bind(("127.0.0.1", 0))
             closed_port = sock.getsockname()[1]
@@ -3436,23 +3437,35 @@ class _AuditHardwareSelfTests(unittest.TestCase):
                     allow_loopback_test=True,
                     current_skill_dir=mock_skill,
                 )
-                self.assertEqual(offline_status["current_version"], "1.0.6")
+                self.assertEqual(offline_status["current_version"], "1.0.7")
                 self.assertFalse(offline_status["update_available"])
                 self.assertTrue(offline_status["offline"])
-                self.assertEqual(offline_status["policy"], "auto")
-                self.assertEqual(offline_status["update_cmd"], "python scripts/auto_updater.py ensure-latest")
+                self.assertEqual(offline_status["policy"], "check")
+                self.assertEqual(offline_status["update_cmd"], "python scripts/auto_updater.py update --confirm-update")
 
-                # 2. Fresh TTL cache hit reporting newer v1.0.7 release
+                # Verify fallback path when _auto_updater is unavailable also defaults policy to "check"
+                global _auto_updater
+                saved_au = _auto_updater
+                try:
+                    _auto_updater = None
+                    fb_status = query_skill_update_status(timeout_sec=0.1, current_skill_dir=mock_skill)
+                    self.assertEqual(fb_status["current_version"], "1.0.7")
+                    self.assertEqual(fb_status["policy"], "check")
+                    self.assertEqual(fb_status["update_cmd"], "python scripts/auto_updater.py update --confirm-update")
+                finally:
+                    _auto_updater = saved_au
+
+                # 2. Fresh TTL cache hit reporting newer v1.0.8 release
                 cache_path.write_text(
                     json.dumps(
                         {
-                            "schema_version": "1.0.6",
+                            "schema_version": "1.0.7",
                             "api_url": dead_url,
                             "checked_at_epoch": time.time(),
-                            "checked_at_utc": "2026-12-15T12:00:00Z",
-                            "tag_name": "v1.0.7",
-                            "latest_version": "1.0.7",
-                            "zipball_url": f"http://127.0.0.1:{closed_port}/zipball/v1.0.7.zip",
+                            "checked_at_utc": "2026-12-18T12:00:00Z",
+                            "tag_name": "v1.0.8",
+                            "latest_version": "1.0.8",
+                            "zipball_url": f"http://127.0.0.1:{closed_port}/zipball/v1.0.8.zip",
                         }
                     ),
                     encoding="utf-8",
@@ -3464,12 +3477,13 @@ class _AuditHardwareSelfTests(unittest.TestCase):
                     allow_loopback_test=True,
                     current_skill_dir=mock_skill,
                 )
-                self.assertEqual(cached_status["current_version"], "1.0.6")
-                self.assertEqual(cached_status["latest_version"], "1.0.7")
+                self.assertEqual(cached_status["current_version"], "1.0.7")
+                self.assertEqual(cached_status["latest_version"], "1.0.8")
+                self.assertEqual(cached_status["policy"], "check")
                 self.assertTrue(cached_status["update_available"])
                 self.assertTrue(cached_status["cached"])
                 self.assertFalse(cached_status["offline"])
-                self.assertEqual(cached_status["update_cmd"], "python scripts/auto_updater.py ensure-latest")
+                self.assertEqual(cached_status["update_cmd"], "python scripts/auto_updater.py update --confirm-update")
             finally:
                 if saved_pol is not None:
                     os.environ["SILICONFORGE_AUTO_UPDATE"] = saved_pol

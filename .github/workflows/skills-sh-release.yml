@@ -1,0 +1,381 @@
+name: Sync & Verify skills.sh Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional release tag to verify (defaults to latest manifest version)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
+jobs:
+  verify-skills-sh:
+    name: Verify & Sync skills.sh Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag != '' && (startsWith(inputs.tag, 'v') && inputs.tag || format('v{0}', inputs.tag)) || '' }}
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Install PyYAML
+        run: |
+          python -B -m pip install --disable-pip-version-check --quiet pyyaml
+
+      - name: "Step 1 — Verify Release Tag, skills.sh.json & 3-Way Manifest Parity"
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          python -B - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from pathlib import Path
+          import yaml
+
+          root = Path(".").resolve()
+          skill_root = root / "skills" / "silicon-forge"
+          skill_md_path = skill_root / "SKILL.md"
+          plugin_path = root / "plugin.json"
+          claude_plugin_path = root / ".claude-plugin" / "plugin.json"
+          skills_sh_path = root / "skills.sh.json"
+
+          for req in (skill_md_path, plugin_path, claude_plugin_path, skills_sh_path):
+              if not req.is_file():
+                  sys.exit(f"FAIL: Missing required file {req.relative_to(root)}")
+
+          plugin_data = json.loads(plugin_path.read_text(encoding="utf-8"))
+          claude_data = json.loads(claude_plugin_path.read_text(encoding="utf-8"))
+          skills_sh_data = json.loads(skills_sh_path.read_text(encoding="utf-8"))
+
+          skill_md_text = skill_md_path.read_text(encoding="utf-8")
+          m_fm = re.match(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", skill_md_text, re.DOTALL)
+          if not m_fm:
+              sys.exit("FAIL: skills/silicon-forge/SKILL.md missing valid YAML frontmatter")
+          fm = yaml.safe_load(m_fm.group(1))
+          skill_ver = ((fm or {}).get("metadata") or {}).get("version", "")
+
+          if not isinstance(skill_ver, str) or not re.match(r"^\d+\.\d+\.\d+$", skill_ver):
+              sys.exit(f"FAIL: Invalid SKILL.md metadata.version: {skill_ver!r}")
+
+          if not (plugin_data.get("version") == claude_data.get("version") == skill_ver):
+              sys.exit(
+                  "FAIL: 3-way version parity mismatch: "
+                  f"plugin.json={plugin_data.get('version')!r}, "
+                  f".claude-plugin/plugin.json={claude_data.get('version')!r}, "
+                  f"SKILL.md={skill_ver!r}"
+              )
+
+          event_name = os.environ.get("EVENT_NAME", "").strip()
+          release_tag = os.environ.get("RELEASE_TAG", "").strip()
+          input_tag = os.environ.get("INPUT_TAG", "").strip()
+
+          if event_name == "release":
+              rel_ver = release_tag[1:] if release_tag.startswith("v") else release_tag
+              if rel_ver != skill_ver:
+                  sys.exit(f"FAIL: Release tag {release_tag!r} does not match manifest version {skill_ver!r}")
+
+          if input_tag:
+              in_ver = input_tag[1:] if input_tag.startswith("v") else input_tag
+              if in_ver != skill_ver:
+                  sys.exit(f"FAIL: Input tag {input_tag!r} does not match manifest version {skill_ver!r}")
+
+          groupings = skills_sh_data.get("groupings") if isinstance(skills_sh_data, dict) else None
+          if not isinstance(groupings, list) or not groupings:
+              sys.exit("FAIL: skills.sh.json missing non-empty 'groupings' array")
+          grouped_skills = [
+              s
+              for grp in groupings
+              if isinstance(grp, dict) and isinstance(grp.get("skills"), list)
+              for s in grp["skills"]
+          ]
+          if "silicon-forge" not in grouped_skills:
+              sys.exit(f"FAIL: skills.sh.json groupings missing 'silicon-forge': {grouped_skills!r}")
+
+          npx_yes_re = re.compile(r"\bnpx\s+(?:-y|--yes)\b", re.IGNORECASE)
+          binary_exts = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".woff", ".woff2", ".pdf"}
+          for sf_file in sorted(skill_root.rglob("*")):
+              if not sf_file.is_file() or sf_file.suffix.lower() in binary_exts:
+                  continue
+              txt = sf_file.read_text(encoding="utf-8", errors="replace")
+              m_npx = npx_yes_re.search(txt)
+              if m_npx:
+                  sys.exit(f"FAIL: Forbidden '{m_npx.group(0)}' found in {sf_file.relative_to(root)}")
+
+          max_md_bytes = 46000
+          for sf_md in sorted(skill_root.rglob("*.md")):
+              sz = max(len(sf_md.read_text(encoding="utf-8").encode("utf-8")), sf_md.stat().st_size)
+              if sz > max_md_bytes:
+                  sys.exit(f"FAIL: {sf_md.relative_to(root)} is {sz} B (exceeds {max_md_bytes} B cap)")
+
+          gh_env = os.environ.get("GITHUB_ENV")
+          if gh_env:
+              with open(gh_env, "a", encoding="utf-8") as fh:
+                  fh.write(f"EXPECTED_VERSION={skill_ver}\n")
+
+          print(f"[PASS] Verified release & 3-way manifest parity for v{skill_ver}, skills.sh.json, 0 npx -y, and <= 46 KB Markdown cap")
+          PY
+
+      - name: "Step 2 — Smoke-Test & Register Release via npx skills add"
+        run: |
+          set -euo pipefail
+          VERIFY_DIR="${RUNNER_TEMP}/skills-verify"
+          rm -rf "${VERIFY_DIR}"
+          mkdir -p "${VERIFY_DIR}"
+          (
+            cd "${VERIFY_DIR}"
+            npx --yes skills@latest add decoded-brain/SiliconForge --skill silicon-forge --agent codex -y
+          )
+          python -B - <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+          import yaml
+
+          expected = os.environ["EXPECTED_VERSION"].strip()
+          verify_dir = Path(os.environ["RUNNER_TEMP"]) / "skills-verify"
+          candidates = sorted(
+              p for p in verify_dir.rglob("SKILL.md")
+              if "silicon-forge" in p.parts
+          )
+          if not candidates:
+              for fallback in (
+                  Path.home() / ".agents" / "skills" / "silicon-forge" / "SKILL.md",
+                  Path.home() / ".codex" / "skills" / "silicon-forge" / "SKILL.md",
+              ):
+                  if fallback.is_file():
+                      candidates.append(fallback)
+
+          if not candidates:
+              sys.exit(f"FAIL: Installed silicon-forge SKILL.md not found under {verify_dir}")
+
+          installed_md = candidates[0]
+          content = installed_md.read_text(encoding="utf-8")
+          m_fm = re.match(r"^---\r?\n(.*?)\r?\n---(?:\r?\n|$)", content, re.DOTALL)
+          if not m_fm:
+              sys.exit(f"FAIL: Installed SKILL.md at {installed_md} missing YAML frontmatter")
+          fm = yaml.safe_load(m_fm.group(1))
+          got_ver = ((fm or {}).get("metadata") or {}).get("version", "")
+          if got_ver != expected or f'version: "{expected}"' not in content:
+              sys.exit(
+                  f"FAIL: Installed SKILL.md version mismatch at {installed_md}: "
+                  f"expected {expected!r}, got {got_ver!r}"
+              )
+          print(f"[PASS] npx skills add installed silicon-forge v{got_ver} cleanly at {installed_md}")
+          PY
+
+      - name: "Step 3 — Snyk Agent Scan Inspection (& Optional Token Scan)"
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          set -euo pipefail
+          INSPECT_OUT="${RUNNER_TEMP}/snyk_inspect.json"
+          uvx snyk-agent-scan@latest inspect skills --json > "${INSPECT_OUT}"
+          python -B - "${INSPECT_OUT}" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          raw = Path(sys.argv[1]).read_text(encoding="utf-8")
+          idx = raw.find("{")
+          if idx < 0:
+              sys.exit("FAIL: snyk-agent-scan inspect did not emit a JSON object")
+          data = json.loads(raw[idx:])
+          if not isinstance(data, dict) or not data:
+              sys.exit(f"FAIL: Unexpected snyk-agent-scan inspect payload: {type(data)}")
+
+          entry = data.get("skills") if isinstance(data.get("skills"), dict) else next(iter(data.values()))
+          if not isinstance(entry, dict):
+              sys.exit(f"FAIL: Invalid skills inspection entry: {entry!r}")
+          if entry.get("error") is not None:
+              sys.exit(f"FAIL: Top-level inspection error: {entry.get('error')!r}")
+
+          discovered = entry.get("skills")
+          if not isinstance(discovered, list) or len(discovered) != 1:
+              sys.exit(f"FAIL: Expected 1 discovered skill, found {len(discovered) if isinstance(discovered, list) else discovered!r}")
+
+          sk = discovered[0]
+          if sk.get("name") != "silicon-forge":
+              sys.exit(f"FAIL: Expected discovered skill 'silicon-forge', got {sk.get('name')!r}")
+          if sk.get("error") is not None:
+              sys.exit(f"FAIL: Skill inspection error on silicon-forge: {sk.get('error')!r}")
+
+          print(f"[PASS] snyk-agent-scan inspect discovered 1 skill ('silicon-forge', {len(sk.get('files', []))} files) with 0 errors")
+          PY
+
+          if [ -n "${SNYK_TOKEN:-}" ]; then
+            echo "[RUN] SNYK_TOKEN configured — running full Snyk Agent Scan analysis"
+            uvx snyk-agent-scan@latest scan skills --ci --dangerously-run-mcp-servers --show-analysis-results
+          else
+            echo "[INFO] SNYK_TOKEN secret not set — skipping authenticated remote Snyk scan after clean local inspection"
+          fi
+
+      - name: "Step 4 — Query skills.sh Snapshot & Security Audit Endpoints"
+        env:
+          RELEASE_PUBLISHED_AT: ${{ github.event.release.published_at }}
+        run: |
+          python -B - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          import urllib.error
+          import urllib.request
+          from datetime import datetime, timezone
+
+          expected_ver = os.environ.get("EXPECTED_VERSION", "unknown").strip()
+          rel_pub_raw = os.environ.get("RELEASE_PUBLISHED_AT", "").strip()
+
+          def parse_iso_utc(ts: str):
+              if not ts or not isinstance(ts, str):
+                  return None
+              norm = ts.strip()
+              if norm.endswith("Z"):
+                  norm = norm[:-1] + "+00:00"
+              try:
+                  dt = datetime.fromisoformat(norm)
+                  return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+              except ValueError:
+                  return None
+
+          ref_dt = parse_iso_utc(rel_pub_raw) or datetime.now(timezone.utc)
+          ref_label = rel_pub_raw if rel_pub_raw else ref_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          def fetch_json(url: str):
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      "User-Agent": f"SiliconForge-ReleaseVerify/{expected_ver}",
+                      "Accept": "application/json",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      status = getattr(resp, "status", 200)
+                      body = resp.read().decode("utf-8", errors="replace")
+              except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
+                  return None, f"transient error ({exc})"
+              if status == 200:
+                  try:
+                      return json.loads(body), None
+                  except json.JSONDecodeError as exc:
+                      sys.exit(f"FAIL: Malformed JSON from 200 OK endpoint {url}: {exc}")
+              return None, f"HTTP {status}"
+
+          dl_url = "https://skills.sh/api/download/decoded-brain/SiliconForge/silicon-forge"
+          audit_url = "https://www.skills.sh/tele/audit?source=decoded-brain/SiliconForge&skills=silicon-forge"
+
+          dl_data, dl_err = fetch_json(dl_url)
+          audit_data, audit_err = fetch_json(audit_url)
+
+          snap_ver = "unavailable"
+          snap_hash = "unavailable"
+          snap_file_count = "n/a"
+          if isinstance(dl_data, dict):
+              raw_hash = dl_data.get("hash")
+              if isinstance(raw_hash, str) and raw_hash:
+                  snap_hash = raw_hash[:16] + "..."
+              files = dl_data.get("files")
+              if isinstance(files, list):
+                  snap_file_count = str(len(files))
+                  for item in files:
+                      if isinstance(item, dict) and item.get("path") == "SKILL.md":
+                          txt = item.get("contents") or item.get("content") or ""
+                          m_v = re.search(r'version:\s*"([^"]+)"', txt)
+                          if m_v:
+                              snap_ver = m_v.group(1)
+                          break
+          elif dl_err:
+              snap_ver = f"unavailable ({dl_err})"
+
+          sf_audit = audit_data.get("silicon-forge") if isinstance(audit_data, dict) else None
+          partners = [
+              ("ath", "Gen Agent Trust Hub"),
+              ("socket", "Socket"),
+              ("snyk", "Snyk"),
+          ]
+          audit_rows = []
+          stale_partners = []
+          for key, label in partners:
+              info = sf_audit.get(key) if isinstance(sf_audit, dict) else None
+              if isinstance(info, dict):
+                  verdict = str(info.get("risk", "unknown"))
+                  extras = []
+                  if "score" in info:
+                      extras.append(f"score={info['score']}")
+                  if "alerts" in info:
+                      extras.append(f"alerts={info['alerts']}")
+                  if extras:
+                      verdict = f"{verdict} ({', '.join(extras)})"
+                  analyzed_at = str(info.get("analyzedAt", "n/a"))
+                  dt_a = parse_iso_utc(analyzed_at)
+                  lag_status = "Current"
+                  if dt_a and dt_a < ref_dt:
+                      lag_status = "Predates release (async refresh pending)"
+                      stale_partners.append(label)
+                  audit_rows.append((label, verdict, analyzed_at, lag_status))
+              else:
+                  note = audit_err or "not yet indexed"
+                  audit_rows.append((label, "unavailable", "n/a", note))
+
+          lines = [
+              f"## `skills.sh` Release Sync & Security Audit Summary (`v{expected_ver}`)",
+              "",
+              "| Snapshot Property | Value |",
+              "| :--- | :--- |",
+              f"| **Target Release Version** | `v{expected_ver}` (`{ref_label}`) |",
+              f"| **`skills.sh` Cached Snapshot Version** | `{snap_ver}` |",
+              f"| **`skills.sh` Cached Snapshot Hash** | `{snap_hash}` ({snap_file_count} files) |",
+              "",
+              "### Partner Security Verdicts (`skills.sh/tele/audit`)",
+              "",
+              "| Security Partner | Verdict | `analyzedAt` | Freshness vs. Release |",
+              "| :--- | :--- | :--- | :--- |",
+          ]
+          for label, verdict, analyzed_at, lag_status in audit_rows:
+              lines.append(f"| **{label}** | `{verdict}` | `{analyzed_at}` | {lag_status} |")
+
+          if stale_partners or (snap_ver not in ("unavailable", expected_ver) and not snap_ver.startswith("unavailable")):
+              lines.extend([
+                  "",
+                  "> [!NOTE]",
+                  f"> `skills.sh` partner audits refresh asynchronously after `npx skills add` registration. "
+                  f"Cached audit timestamp(s) for **{', '.join(stale_partners) if stale_partners else 'snapshot cache'}** "
+                  f"currently predate `v{expected_ver}` (`{ref_label}`) and will update once `skills.sh` re-indexes the release.",
+              ])
+
+          summary_md = "\n".join(lines) + "\n"
+          print(summary_md)
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(summary_md)
+          PY

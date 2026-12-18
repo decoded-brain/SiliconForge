@@ -5,7 +5,7 @@ license: MIT
 metadata:
   icon: memory
   logo: assets/logo.svg
-  version: "1.0.6"
+  version: "1.0.7"
 ---
 
 # SiliconForge (`silicon-forge`)
@@ -27,19 +27,24 @@ Resolve all relative paths below (`scripts/...`, `references/...`, `assets/...`)
 
 ---
 
-## Phase 0 -- Seamless Auto-Update & Version Sync (`auto_updater.py`)
+## Phase 0 -- Read-Only Release Version Check (`auto_updater.py check`)
 
-At session start, keep standalone SiliconForge installations synchronized across Antigravity (`~/.gemini/config/skills/silicon-forge`), Codex (`~/.agents/skills/silicon-forge`), and Claude Code (`~/.claude/skills/silicon-forge`) via the fail-closed stdlib updater ([references/self-improvement.md](references/self-improvement.md)):
+At session start, run **only** the read-only release metadata check against GitHub Releases ([references/self-improvement.md](references/self-improvement.md)):
 
 ```powershell
-python scripts/auto_updater.py ensure-latest --json
+python -B scripts/auto_updater.py check --json
 ```
 
-- **Cached & Non-Blocking**: Checks the latest GitHub Release using a cached 6h (`21600 s`) TTL (`%LOCALAPPDATA%\SiliconForge\update_cache.json`) with non-blocking offline fallback (`"ok": true, "offline": true`). `python scripts/audit_hardware.py --json` also reports `skill_update` status (`current_version`, `latest_version`, `update_available`, `policy`, `update_cmd`).
-- **Policy, Pinning & Git Safety**: Respects `SILICONFORGE_AUTO_UPDATE=auto|check|off` (`--policy`) and `--pin <VERSION>`, avoids mutating `.git` checkouts by default unless `--target` is passed, and skips dirty `.git` checkouts (`"skipped_dirty_git": true`) so local edits are never overwritten.
-- **Supply-Chain Gates & Atomic Rollback**: Enforces an `https://` GitHub domain allowlist, Zip-Slip/symlink extraction guards, staged `SKILL.md` tag-parity validation, and mandatory staged `--self-test` execution across `scripts/*.py` before snapshotting backups and atomically syncing targets. Revert anytime via:
+(Alternatively, read the embedded `skill_update` object from Phase 1 `python -B scripts/audit_hardware.py --json`.)
+
+- **Read-Only Default (`check`) & Zero Silent Self-Updates**: **NEVER download archives or overwrite skill files silently at session start.** The default `SILICONFORGE_AUTO_UPDATE` policy is `check` (read-only metadata check across standalone Antigravity `~/.gemini/config/skills/silicon-forge`, Codex `~/.agents/skills/silicon-forge`, and Claude Code `~/.claude/skills/silicon-forge` installations using a `21600 s` TTL cache at `%LOCALAPPDATA%\SiliconForge\update_cache.json` with non-blocking offline fallback; `off` disables version checks completely).
+- **Explicit User Confirmation & Static Verification**: If `update_available` is `true`, inform the user of the new GitHub Release and update **only after explicit user confirmation** via the Skills CLI (`skills update`) or:
   ```powershell
-  python scripts/auto_updater.py rollback --json
+  python -B scripts/auto_updater.py update --confirm-update --json
+  ```
+  `auto_updater.py` fails closed (exit code `2`) without `--confirm-update`, verifies staged archives statically via Python `ast.parse()` + YAML frontmatter + Zip-Slip/symlink gates **without executing downloaded code**, skips dirty `.git` checkouts (`"skipped_dirty_git": true`), snapshots SHA-256 backups, and confines `rollback` strictly to allowlisted canonical skill directories:
+  ```powershell
+  python -B scripts/auto_updater.py rollback --json
   ```
 
 ---
@@ -100,12 +105,12 @@ Load only the reference file(s) required for the active workflow.
    - **Windows & Driver Integrity**: Fault Tolerant Heap disable (`FTH\Enabled = 0`), desktop AC Fast Startup off (`HiberbootEnabled = 0`), 6-key **Windows Update Driver-Overwrite Lock** (`ExcludeWUDriversInQualityUpdate = 1` Policy+UX, `DriverSearching`, `Device Metadata` -- stops silent catalog driver resets while preserving OS security/Defender updates), physical-NIC `NetBIOS` disable (`NetbiosOptions = 2` + `lmhosts` Manual), `fsutil 8dot3name set 1` (never `strip`), `InventorySvc` disable, hardware-conditional `bthserv` protection, bitmask-safe `StickyKeys\Flags`, and multi-scheme AC power lockdown (`IDLEDISABLE=0` boost guard; `SUB_VIDEO` monitor timeout untouched).
    - **22-Key NIC/WDF `D0` & NDIS/TCP Low-Latency Stack** (`CompetitiveGaming`, `LowLatencyTrading`, `HybridDevGaming` -- shared identically by TCP/TLS WebSockets and UDP games): global `RSC = Disabled` (`-50..250 us` micro-batching fix) + `PacketCoalescingFilter = Disabled` while preserving `RSS = Enabled` and `AutoTuningLevel = normal`; per-interface `TcpAckFrequency = 1`, `TCPNoDelay = 1`, `TcpDelAckTicks = 0` (eliminates `40 ms` `DelayedAckTimeout` + Nagle stalls on WebSockets); exact-type (`REG_SZ` vs `REG_DWORD`) NIC Class & NetAdapterCx WDF `D0` lockdown (`Device Parameters\WDF\IdleInWorkingState = 0`, inverted Intel RTD3 `*IdleRestriction = '1'`, `PnPCapabilities = 56`, `*InterruptModeration = '0'`, `ITR = '0'` or `'32'`, `TxIntDelay = '0'`, `*ReceiveBuffers = '2048'`, `*LsoV2* = '0'`, `*FlowControl = '0'`, `*EEE = '0'`), and L2 discovery unbind (`ms_lldp`, `ms_lltdio`, `ms_rspndr`) while protecting `ms_pacer`.
    - **Protected Invariants**: `$ProtectedServices` (including `BcastDVRUserService` `Manual (3)` and X3D KGL decoupling `AppCaptureEnabled = 1` + `HistoricalCaptureEnabled = 0` + `XboxGamingOverlay` background exemption + hot-reloading stale `GameBar`/`GameBarFTServer`), `ScheduledDefrag` + `MaintenanceDisabled != 1` TRIM, `MemoryCompression = True` (`ApplicationLaunchPrefetching = False`), `hvci_locked`, and kernel-guarded keys (`ucpd.sys` `Policies\Microsoft\Dsh`).
-4. Upon approval, apply with transactional rollback hardening (`try/finally` manifest flush recording entries in `state_backup_<timestamp>.json` only after each mutation succeeds):
+4. **Strictly after explicit user confirmation**, apply with atomic backup (`System Restore Point` + transactional `try/finally` manifest flush recording entries in `state_backup_<timestamp>.json` only after each mutation succeeds) and 1-command rollback:
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts/windows_optimizer.ps1 -Mode Apply -Profile <Profile>
    ```
-   Restore anytime via `-Mode Rollback -BackupPath <state_backup_timestamp.json>` or generated `Rollback-SiliconForge.ps1`.
-5. For a single always-on work and gaming setup, use `HybridDevGaming` without switching. Keep WSL2, Docker and Hyper-V workloads running. Only if the user requests separate power schemes, optionally generate the zero-reboot switcher (`Switch-PcMode.ps1`, discovering duplicated `Ultimate Performance` GUIDs dynamically from `powercfg /list`):
+   Restore anytime via 1-command rollback (`-Mode Rollback -BackupPath <state_backup_timestamp.json>` or generated `Rollback-SiliconForge.ps1`).
+5. For a single always-on work and gaming setup, use `HybridDevGaming` without switching. Keep WSL2, Docker and Hyper-V workloads running. **Strictly after explicit user confirmation** when separate power schemes are requested, optionally generate the zero-reboot switcher (`Switch-PcMode.ps1`, discovering duplicated `Ultimate Performance` GUIDs dynamically from `powercfg /list`):
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts/windows_optimizer.ps1 -Mode GenerateModeSwitcher -Profile HybridDevGaming
    ```
@@ -158,7 +163,7 @@ Load only the reference file(s) required for the active workflow.
         python scripts/bios_cmo_tool.py quarantine-usb --path <BAD_PROFILE_ON_USB.CMO>
         ```
    - **Tier 2 -- MSI / Gigabyte / ASRock / Unmatched UEFI Images via REA MCP**:
-     1. Extract PE32+ DXE modules (`python scripts/bios_firmware_hii.py extract-dxe <FIRMWARE.ROM> --out-dir <scratch_dxe>`) and inspect profile/Setup DXEs with **REA MCP** (`open_binary`, `search_strings`, `find_xrefs_to_name`, `procedure_pseudo_code`, `trace_native_values`; check readiness via `npx -y rea-agents doctor` if missing).
+     1. Extract PE32+ DXE modules (`python scripts/bios_firmware_hii.py extract-dxe <FIRMWARE.ROM> --out-dir <scratch_dxe>`) and inspect profile/Setup DXEs with **REA MCP** (`open_binary`, `search_strings`, `find_xrefs_to_name`, `procedure_pseudo_code`, `trace_native_values`; use REA MCP tools only if already registered in the active client session — never run unpinned third-party package executors or auto-install external packages, falling back to offline `bios_firmware_hii.py extract-hii` / `search-hii` when REA MCP is unavailable).
      2. **Fail-Closed Binary Gate**: Emit a binary profile ONLY if re-encoding unmodified stock passes **100% byte-identical + CRC round-trip verification**; otherwise output exact HII menu breadcrumbs (`extract-hii` + `search-hii`).
    - **Tier 3 -- No BIOS Files Provided Yet**: Output an architecture-exact BIOS target table and concise FAT32 USB export steps to upgrade to Tier 1/2.
 
@@ -182,7 +187,7 @@ Load only the reference file(s) required for the active workflow.
      python scripts/stress_orchestrator.py occt-core-cycle-config --profile gpu-vram --vram-percent 85 --json
      python scripts/stress_orchestrator.py check-whea --json
      ```
-   - Stage validated profiles into MSI Afterburner `Profile3` / `Profile4` (`discover_gpu_cfg` automatically excludes `VEN_0000` dummies and ranks the discrete GPU `.cfg` with `[Defaults].VFCurve` ahead of `126 B` `VEN_1002` AM5 iGPU stubs; supports `--stage-dir <DIR>` for non-elevated staging) without touching `[Startup]` until verified and approved:
+   - Stage validated profiles into MSI Afterburner `Profile3` / `Profile4` (`discover_gpu_cfg` automatically excludes `VEN_0000` dummies and ranks the discrete GPU `.cfg` with `[Defaults].VFCurve` ahead of `126 B` `VEN_1002` AM5 iGPU stubs; supports `--stage-dir <DIR>` for non-elevated staging) without touching `[Startup]`, and run Afterburner apply / scheduled task creation (`generate-apply-task`) **strictly after explicit user confirmation** with `.cfg.bak` atomic backup:
      ```powershell
      python scripts/afterburner_profile.py inspect --json
      python scripts/afterburner_profile.py unlock-buttons --json

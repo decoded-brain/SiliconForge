@@ -16,12 +16,12 @@ npx skills add decoded-brain/SiliconForge
 
 **Windows 10 or 11 x64** · Python 3 · PowerShell 5.1 or 7+ · [MIT](./LICENSE)
 
-The command installs from the default branch. This guide covers [v1.0.6](https://github.com/decoded-brain/SiliconForge/tree/v1.0.6). Some operations need administrator privileges. Standalone copies can [update automatically](#updates).
+The command installs from the default branch. This guide covers [v1.0.7](https://github.com/decoded-brain/SiliconForge/tree/v1.0.7). Some operations need administrator privileges. Standalone copies can [check for updates](#updates).
 
 <details>
 <summary>Manual installation, plugin options and optional tools</summary>
 
-For a specific release, open its tag and copy the entire [`skills/silicon-forge` directory](https://github.com/decoded-brain/SiliconForge/tree/v1.0.6/skills/silicon-forge) into the appropriate location below. Check for an existing copy first. The destination should contain `SKILL.md`, `scripts/` and `references/` directly.
+For a specific release, open its tag and copy the entire [`skills/silicon-forge` directory](https://github.com/decoded-brain/SiliconForge/tree/v1.0.7/skills/silicon-forge) into the appropriate location below. Check for an existing copy first. The destination should contain `SKILL.md`, `scripts/` and `references/` directly.
 
 | Agent | Manual skill location | Integration |
 | --- | --- | --- |
@@ -84,12 +84,12 @@ Review the current and proposed values, reasons, skipped items and rollback plan
 
 ## Updates
 
-At session start, the agent uses the [updater](./skills/silicon-forge/scripts/auto_updater.py) to check GitHub Releases. Results are cached for six hours. The default `auto` policy can update multiple standalone copies across Codex, Claude Code and Antigravity. The updater tests a staged release and backs up the installed copies before replacing files. Automatic discovery skips Git checkouts by default.
+At session start, the agent uses the [updater](./skills/silicon-forge/scripts/auto_updater.py) in `check` mode by default to check GitHub Releases read-only without silently modifying files. Results are cached for six hours. After you approve an update, `npx skills update` or `python -B scripts/auto_updater.py update --confirm-update` statically verifies the staged release and backs up standalone copies across Codex, Claude Code and Antigravity before replacing files (skipping Git checkouts by default).
 
-To review releases before installing, start the agent from the same PowerShell session after setting the policy to `check`. Use `off` to disable automatic checks and updates.
+To disable automatic release checks completely, set the policy to `off` before starting your agent session.
 
 ```powershell
-$env:SILICONFORGE_AUTO_UPDATE = 'check'
+$env:SILICONFORGE_AUTO_UPDATE = 'off'
 ```
 
 <details>
