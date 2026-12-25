@@ -380,6 +380,7 @@ try {
     }
     $spaced = Join-Path (Join-Path $work 'Program Files') 'fm.exe'; [void](New-Item -ItemType Directory (Split-Path $spaced)); Set-Content $spaced 'x'
     Check ((& $realTestCommandProgram "$spaced `"%1`"") -and (& $realTestCommandProgram "`"$spaced`" `"%1`"") -and (& $realTestCommandProgram 'explorer.exe "%1"')) 'An installed program is recognized, also in an unquoted path with spaces'
+    Check ((& $realTestCommandProgram "$spaced`"%1`"") -and (& $realTestCommandProgram '"%1"') -and (& $realTestCommandProgram '')) 'Unusual commands do not stop a rollback'
     Check (-not (& $realTestCommandProgram "$spaced.old `"%1`"") -and -not (& $realTestCommandProgram "`"$spaced.old`" `"%1`"")) 'A missing program is recognized'
 
     # ---------- A new version keeps the settings of the old one ----------

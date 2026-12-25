@@ -229,10 +229,11 @@ function Test-CommandProgram($Command) {
     # Unquoted commands may hold spaces, so try every longer prefix as Windows does.
     # A relative program such as explorer.exe cannot be checked and counts as present.
     $text = [Environment]::ExpandEnvironmentVariables("$Command".Trim())
-    if ($text -match '^"([^"]+)"') { $candidates = @($Matches[1]) }
-    else { $words = @($text -split ' '); $candidates = @(for ($i = 0; $i -lt $words.Count; $i++) { $words[0..$i] -join ' ' }) }
+    # Windows PowerShell 5.1 throws on characters a path cannot hold, so stop before the first one.
+    if ($text -match '^"([^"<>|]+)"') { $candidates = @($Matches[1]) }
+    else { $words = @(($text -split '["<>|]')[0].TrimEnd() -split ' '); $candidates = @(for ($i = 0; $i -lt $words.Count; $i++) { $words[0..$i] -join ' ' }) }
     if (-not [IO.Path]::IsPathRooted($candidates[0])) { return $true }
-    @($candidates | Where-Object { (Test-Path -LiteralPath $_ -PathType Leaf) -or (Test-Path -LiteralPath "$_.exe" -PathType Leaf) }).Count -gt 0
+    @($candidates | Where-Object { [IO.File]::Exists($_) -or [IO.File]::Exists("$_.exe") }).Count -gt 0
 }
 
 function Get-OtherStartupItems {
