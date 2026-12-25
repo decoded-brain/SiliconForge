@@ -1,6 +1,6 @@
 # [![SiliconForge — One skill. Your entire PC.](./assets/banner.svg)](https://siliconforge.tech/)
 
-**English** · [Русский](./README.ru.md)　 [siliconforge.tech](https://siliconforge.tech/) · [Install](#install) · [What it checks](#what-it-checks) · [Recovery](#recovery) · [Updates](#updates)
+**English** · [Русский](./README.ru.md)　 [siliconforge.tech](https://siliconforge.tech/) · [Install](#install) · [What it checks](#what-it-checks) · [Rust desktop](#rust-desktop) · [Recovery](#recovery) · [Updates](#updates)
 
 **SiliconForge is an open-source skill for diagnosing and tuning Windows PCs.** Tell your AI agent what feels slow and what needs to keep working. It checks your whole system, explains what it finds and proposes a plan you can test.
 
@@ -73,12 +73,34 @@ Review the current and proposed values, reasons, skipped items and rollback plan
 
 </details>
 
+## Rust desktop
+
+> Replace the Windows apps with faster Rust ones. Show me what each replacement does before you install anything.
+
+Say something like this and the agent offers Rust replacements for everyday Windows apps. You see what each one does and take the recommended set, a group or single apps.
+
+| Windows | Replacement |
+| --- | --- |
+| **File Explorer** | [rustyfiles](https://github.com/gelenmedya/rustyfiles), with tabs, dual panes and previews. Win+E and folders open in it |
+| **Start and app search** | [Wisp](https://github.com/SumirSeth/wisp) on the Win key |
+| **Task Manager** | [HyperTask](https://github.com/gelenmedya/hypertask) |
+| Notepad, Photos, Paint, Snipping Tool, archives | RENotepad, Pixora, PaintCraft, HyperSnip, Ziplark |
+| Command line | ripgrep, fd, bat, eza, dust, bottom and more |
+
+The first three are the recommended set and need Windows 11. On one test PC, reopening a folder with 3,200 files took 61 ms in rustyfiles and 731–785 ms in Explorer, while the very first open was slower. Your results will differ.
+
+The agent takes the current release from each project's own GitHub page, checks it, scans it with Microsoft Defender and shows a plan. It installs only after you agree, for your account only. Explorer keeps running the desktop and taskbar, and Ctrl+Shift+Esc still opens the Windows Task Manager. Most of these projects are young and unsigned. If your antivirus flags one, the agent skips it.
+
+[Full catalogue](./skills/silicon-forge/assets/rust-desktop.json) · [How it works and what was left out](./skills/silicon-forge/references/rust-desktop.md) · [Script](./skills/silicon-forge/scripts/rust_desktop.ps1)
+
 ## Recovery
 
 > [!CAUTION]
 > The agent must ask for approval before changing settings and prepare the relevant backups. Running a script directly can bypass that conversation. Tuning can cause crashes, data loss or hardware damage. Keep an independent backup and read the [hardware and firmware notice](./LICENSE).
 
 **Windows and networking.** You need administrator access to apply or revert settings. Keep `state_backup_<timestamp>.json` and its matching `Rollback-SiliconForge.ps1` for tracked changes. Restore point creation can fail. Review any proposed Microsoft Defender exclusions and save your work first. Restarting an adapter can drop the connection. Newly generated Gaming switchers preserve WSL, Docker and Hyper-V. Older copies can stop running workloads; regenerate them before use.
+
+**Rust desktop.** Run `%LOCALAPPDATA%\SiliconForge\RustDesktop\Restore.cmd` as the same user, without administrator rights. If folders stop opening, press Ctrl+Shift+Esc, choose **Run new task** and paste that path. It reverses the recorded changes, keeps anything you edited later and lists it. The programs stay on disk unless you add `-RemoveFiles`.
 
 **BIOS and hardware.** Keep a known-good firmware profile and work on copies. If the [profile tool](./skills/silicon-forge/scripts/bios_cmo_tool.py) cannot verify the format, stick to documented menu settings. Never flash modified `.CAP` or `.ROM` files or write raw settings to live UEFI NVRAM. Keep [NVIDIA snapshots](./skills/silicon-forge/scripts/gpu_nvidia_oc.py) and [Afterburner backups](./skills/silicon-forge/scripts/afterburner_profile.py) separately. Check stability, hardware errors, cooling and performance before enabling a profile at startup.
 

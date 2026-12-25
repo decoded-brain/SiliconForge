@@ -2,7 +2,7 @@
   "name": "silicon-forge",
   "displayName": "SiliconForge",
   "version": "1.0.7",
-  "description": "Hardware-aware Windows & Low-Latency Trading/Gaming Network optimization, offline 11-gate UEFI/BIOS profile and REA binary DXE tuning, USB/DPC/TCP input-lag diagnostics, harmful anti-example detection, and crash-resilient CPU, RAM, and GPU overclocking with automated stress-test gates.",
+  "description": "Hardware-aware Windows & Low-Latency Trading/Gaming Network optimization, offline 11-gate UEFI/BIOS profile and REA binary DXE tuning, USB/DPC/TCP input-lag diagnostics, harmful anti-example detection, and crash-resilient CPU, RAM, and GPU overclocking with automated stress-test gates, and reversible Rust replacements for Windows apps.",
   "author": {
     "name": "decoded-brain",
     "url": "https://github.com/decoded-brain"
@@ -14,6 +14,7 @@
     "Audit my CPU topology, Windows scheduler, TCP/NIC latency, storage health, USB/DPC input lag, and any prior harmful booster tweaks in read-only mode",
     "Optimize my Windows and NIC/NDIS/TCP stack for low-latency WebSocket trading and competitive gaming (LowLatencyTrading or HybridDevGaming) with full JSON rollback",
     "Inspect my exported BIOS .CMO/.CMOS profile and .CAP firmware image with REA DXE verification and build an 11-gate fail-closed tuned profile",
-    "Calibrate a crash-resilient GPU VF undervolt/overclock plateau and validate CPU/RAM/GPU stability with standalone OCCT, y-cruncher, and zero WHEA errors"
+    "Calibrate a crash-resilient GPU VF undervolt/overclock plateau and validate CPU/RAM/GPU stability with standalone OCCT, y-cruncher, and zero WHEA errors",
+    "Replace File Explorer, Start search and Task Manager with faster Rust apps, show me the plan first and keep everything reversible"
   ]
 }

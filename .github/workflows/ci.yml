@@ -215,6 +215,18 @@ jobs:
           }
           Write-Host "[PASS] Power indices contract verified: $($piOut -join ' ')"
 
+          $rustDesktopTest = "tests/rust-desktop.ps1"
+          if (-not (Test-Path $rustDesktopTest)) {
+              throw "FAIL: Missing Rust desktop test at $rustDesktopTest"
+          }
+          foreach ($shell in "powershell.exe", "pwsh") {
+              $rdOut = & $shell -NoProfile -ExecutionPolicy Bypass -File $rustDesktopTest 2>&1
+              if ($LASTEXITCODE -ne 0) {
+                  throw "FAIL: $rustDesktopTest exited with code ${LASTEXITCODE} in ${shell}:`n$($rdOut -join "`n")"
+              }
+              Write-Host "[PASS] Rust desktop engine verified in ${shell}: $($rdOut -join ' ')"
+          }
+
           $wprProfile = "skills/silicon-forge/assets/UsbMouseDpc.wprp"
           if (-not (Test-Path $wprProfile)) {
               throw "FAIL: Missing WPR profile at $wprProfile"

@@ -16,6 +16,7 @@ To make contributing and staying current effortless for both humans and AI codin
   - [Step 2: Submit After Explicit Human Consent (`submit --confirm-send`)](#step-2-submit-after-explicit-human-consent-submit---confirm-send)
   - [Standalone Text / Log Sanitization (`scrub`)](#standalone-text--log-sanitization-scrub)
 - [Fail-Closed Auto-Update & Rollback Engine (`auto_updater.py`)](#fail-closed-auto-update--rollback-engine-auto_updaterpy)
+- [Rust Desktop Catalogue (`rust-desktop.json`)](#rust-desktop-catalogue-rust-desktopjson)
 - [CI Gatekeeper & Local Pre-Flight Verification](#ci-gatekeeper--local-pre-flight-verification)
 
 ---
@@ -153,6 +154,17 @@ python -B scripts/auto_updater.py rollback --json
 
 ---
 
+## Rust Desktop Catalogue (`rust-desktop.json`)
+
+An entry in [`skills/silicon-forge/assets/rust-desktop.json`](./skills/silicon-forge/assets/rust-desktop.json) must do the job of something Windows ships, have an official GitHub release with a portable x64 file, and be removable per user. To add or update one:
+
+1. Take `repoId` from `https://api.github.com/repos/<owner>/<name>` and `testedVersion` / `testedAsset` from the release you installed yourself.
+2. Read the source for what the app writes on first launch. List its own registry keys in `owns`, so that rollback cleans them up, and turn off background self-updates in `config`.
+3. State in `caveats` what a user should know before choosing it: missing signature, preview status, data that gets lost.
+4. Install it, open it, run `Verify`, run `Rollback`, and put the results in the Evidence Card.
+
+---
+
 ## CI Gatekeeper & Local Pre-Flight Verification
 
 Every push to `main` and every Pull Request runs the Windows CI Gatekeeper ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)). Run these local checks (`$env:PYTHONDONTWRITEBYTECODE = "1"`) before opening a PR:
@@ -172,7 +184,11 @@ Get-ChildItem skills/silicon-forge/scripts/*.ps1 | ForEach-Object {
     if ($e.Count -gt 0) { throw "AST error in $($_.Name): $e" }
 }
 
-# 3. Validate WPR ETW profile & C# passive Raw Input collector (/warnaserror+):
+# 3. Test the Rust desktop engine in both PowerShell versions (simulated network and antivirus, disposable HKCU key):
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/rust-desktop.ps1
+pwsh -NoProfile -File tests/rust-desktop.ps1
+
+# 4. Validate WPR ETW profile & C# passive Raw Input collector (/warnaserror+):
 wpr.exe -profiles skills/silicon-forge/assets/UsbMouseDpc.wprp
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /warnaserror+ /out:"$env:TEMP\mdc_check.exe" skills/silicon-forge/assets/MouseDiagCollector.cs
 Remove-Item -Force "$env:TEMP\mdc_check.exe"
