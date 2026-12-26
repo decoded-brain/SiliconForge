@@ -220,7 +220,7 @@ Load only the reference file(s) required for the active workflow.
 
 For requests such as "replace the Windows apps with Rust ones" or "I want a faster Explorer". Read [references/rust-desktop.md](references/rust-desktop.md) first. The dry run does its own recon, so the full Phase 1 audit is not required here.
 
-1. Show the catalogue (`-Mode List`) and let the user pick the recommended set (`rustyfiles`, `wisp`, `hypertask`), a group or single components.
+1. Show the catalogue (`-Mode List`) and the read-only advisory inventory (`-Mode Inventory`; not-observed does not mean absent) and let the user pick the recommended set (`rustyfiles`, `wisp`, `hypertask`), a group or single components.
 2. Plan in a **non-elevated** PowerShell. This resolves the current official releases and installs nothing:
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts/rust_desktop.ps1 -Mode DryRun -Components <ids>
@@ -232,8 +232,8 @@ For requests such as "replace the Windows apps with Rust ones" or "I want a fast
    powershell -ExecutionPolicy Bypass -File scripts/rust_desktop.ps1 -Mode Apply -PlanPath <plan.json> -ConfirmPlan <code> -SkipRestorePoint
    powershell -ExecutionPolicy Bypass -File scripts/rust_desktop.ps1 -Mode Verify
    ```
-4. **Hard limits**: Explorer stays the Windows shell; Ctrl+Shift+Esc, Win+R and Win+X stay with Windows; default apps are the user's choice in Settings. When an antivirus flags a component, skip it. Never add exclusions, restore quarantined files or switch to a mirror.
-5. **Suggesting it**: at most once, in two sentences, after the main request is done, and only when the user complained about a slow Explorer, search or Task Manager, or showed interest in a better desktop after an audit. Drop it if declined. Never suggest replacing the shell itself (WinRust).
+4. **Hard limits**: this script does not install or replace the Windows shell; Ctrl+Shift+Esc, Win+R and Win+X stay with Windows; default apps are the user's choice in Settings. When an antivirus flags a component, skip it. Never add exclusions, restore quarantined files or switch to a mirror.
+5. **Suggesting it**: at most once, in two sentences, after the main request is done, and only when the user complained about a slow Explorer, search or Task Manager, or showed interest in a better desktop after an audit. Drop it if declined. Discuss WinRust when relevant as experimental: the patched single-machine trial worked, but this script cannot deploy or recover it and sign-in and long-term compatibility remain unverified.
 
 ---
 

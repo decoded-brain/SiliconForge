@@ -756,5 +756,158 @@
         ]
       }
     }
+  ],
+  "advisory": [
+    {
+      "id": "winrust-shell",
+      "name": "WinRust shell",
+      "role": "desktop, taskbar and tray",
+      "executables": [
+        "topbar.exe",
+        "rs-shell.exe",
+        "reshell.exe",
+        "rust-explorer.exe"
+      ],
+      "guidance": "Experimental source-built shell; no automated installation. Check existing launchers and recovery before considering it.",
+      "verification": "Patched v0.8.9 ran in one session; sign-in and restart unverified."
+    },
+    {
+      "id": "winrust-settings",
+      "name": "WinRust Settings",
+      "role": "settings",
+      "executables": [
+        "rust-settings.exe"
+      ],
+      "guidance": "Compare with Windows Settings and keep unsupported pages available.",
+      "verification": "Selected pages opened in one custom build; coverage is incomplete."
+    },
+    {
+      "id": "winrust-shortcuts",
+      "name": "WinRust Shortcuts",
+      "role": "keyboard shortcuts",
+      "executables": [
+        "rust-shortcuts.exe"
+      ],
+      "guidance": "Check for overlapping hotkeys and preserve emergency recovery.",
+      "verification": "Opened in one custom build; physical Win+I was not tested."
+    },
+    {
+      "id": "winrust-tools",
+      "name": "WinRust WinTools",
+      "role": "system utilities",
+      "executables": [
+        "wintools.exe"
+      ],
+      "guidance": "Select individual tools; compare existing audio, calculator and administration apps.",
+      "verification": "Selected windows opened in one custom build; destructive operations were not tested."
+    },
+    {
+      "id": "winrust-disk",
+      "name": "WinRust Disk",
+      "role": "disk analysis",
+      "executables": [
+        "wiztree.exe"
+      ],
+      "guidance": "NTFS analysis may require elevation; do not confuse with the unrelated WizTree product.",
+      "verification": "Read-only disk map opened once on one machine."
+    },
+    {
+      "id": "winrust-rsdu",
+      "name": "WinRust rs-du",
+      "role": "disk analysis and cleanup",
+      "executables": [
+        "rs-du.exe"
+      ],
+      "guidance": "Avoid automatic cleanup; review each target and ensure independent backups.",
+      "verification": "Read-only NTFS analysis tested; cleanup not tested."
+    },
+    {
+      "id": "kitab",
+      "name": "Kitab",
+      "role": "PDF and EPUB",
+      "executables": [
+        "kitab.exe"
+      ],
+      "guidance": "Compare existing readers and preserve file defaults unless explicitly changed.",
+      "verification": "A PDF opened in one session; EPUB not verified.",
+      "installedNames": [
+        "Kitab"
+      ]
+    },
+    {
+      "id": "rustic",
+      "name": "Rustic",
+      "role": "file backup",
+      "executables": [
+        "rustic.exe"
+      ],
+      "guidance": "Choose a backup destination and test restoration; not a complete Windows system image.",
+      "verification": "Test repository, check and file restoration succeeded once."
+    },
+    {
+      "id": "quill",
+      "name": "Quill",
+      "role": "Telegram client",
+      "executables": [
+        "quill.exe"
+      ],
+      "guidance": "Review source, account security and multi-account support; keep existing clients until the user chooses otherwise.",
+      "verification": "An audit and source build were started for beta v2026.1225.7550; completion, real accounts and comparable performance are not established.",
+      "installedNames": [
+        "Quill"
+      ]
+    },
+    {
+      "id": "telegram",
+      "name": "Telegram Desktop",
+      "role": "Telegram client",
+      "executables": [
+        "Telegram.exe"
+      ],
+      "guidance": "May coexist with another client; do not remove accounts or alter its data.",
+      "verification": "Detection only.",
+      "installedNames": [
+        "Telegram Desktop"
+      ]
+    },
+    {
+      "id": "aimp",
+      "name": "AIMP",
+      "role": "audio playback",
+      "executables": [
+        "AIMP.exe"
+      ],
+      "guidance": "Consider existing player before proposing another; keep defaults under user control.",
+      "verification": "Detection only; no universal preference.",
+      "installedNames": [
+        "AIMP"
+      ]
+    },
+    {
+      "id": "bolume",
+      "name": "Bolume",
+      "role": "audio mixer",
+      "executables": [
+        "Bolume.exe"
+      ],
+      "guidance": "Compare with existing panel mixer and hotkeys before adding another resident app.",
+      "verification": "Candidate only; compatibility not verified.",
+      "installedNames": [
+        "Bolume"
+      ]
+    },
+    {
+      "id": "lumatray",
+      "name": "LumaTray",
+      "role": "monitor brightness",
+      "executables": [
+        "LumaTray.exe"
+      ],
+      "guidance": "Check monitor, DDC/CI and HDR compatibility and existing controls before installing.",
+      "verification": "Candidate only; compatibility not verified.",
+      "installedNames": [
+        "LumaTray"
+      ]
+    }
   ]
 }

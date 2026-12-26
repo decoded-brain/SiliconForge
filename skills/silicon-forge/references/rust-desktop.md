@@ -1,6 +1,6 @@
 # Rust Desktop: Replacing Windows Apps with Rust Alternatives
 
-`scripts/rust_desktop.ps1` installs Rust replacements for everyday Windows apps, connects them to Windows for the current user, and can undo all of it. The catalogue is `assets/rust-desktop.json`. This file tells you how to run the conversation and what the script cannot decide.
+`scripts/rust_desktop.ps1` installs Rust replacements for everyday Windows apps, connects them to Windows for the current user, and journals the changes it makes for conditional rollback. The catalogue is `assets/rust-desktop.json`. This file tells you how to run the conversation and what the script cannot decide.
 
 ## Table of Contents
 1. [When to offer it](#1-when-to-offer-it)
@@ -38,6 +38,8 @@ Run everything in a normal, **not elevated**, PowerShell as the user who will us
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts/rust_desktop.ps1 -Mode List
    ```
+   For a read-only view of running processes, executables discoverable on PATH and exact names in uninstall registrations, run `-Mode Inventory`. This includes advisory WinRust tools and other candidates; `not-observed` does not mean absent. It does not identify every portable or installed app, shortcuts, account data, hotkeys or monitor capabilities. Review existing applications with the user before choosing components. Advisory entries are not installable by this script.
+
    The user can take `recommended`, `all`, a group (`files`, `launcher`, `system`, `apps`, `terminal`, `cli`) or single ids. `all` leaves out second choices for the same job (`arke`, `viewskater`).
 2. **Plan.** This finds the current official releases and writes a plan file. It installs nothing.
    ```powershell
@@ -170,7 +172,7 @@ An entry has to do the job of something Windows ships, come from a verifiable of
 | Darter | Ships only as an installer, and rustyfiles already covers copying |
 | BetterCopy | Lost NTFS alternate streams in all four copy tests |
 | Helix, Nushell, delta, sd, dua, hyperfine, pastel | Good tools, but they do not replace a Windows component or they duplicate one listed here. If the user asks for one, install it as an ordinary tool, for example with `winget` |
-| WinRust | See the next section |
+| WinRust | Advisory inventory only; see the next section |
 
 HyperSearch is the quick search inside rustyfiles (Alt+Space), not a separate download.
 
@@ -178,7 +180,7 @@ HyperSearch is the quick search inside rustyfiles (Alt+Space), not a separate do
 
 ## 9. Full shell replacement (WinRust)
 
-**Not part of this feature.** Never bring it up yourself. If the user asks for a desktop without `explorer.exe`, explain the state below and recommend the regular set. Do not run the official WinRust installer for them.
+**Experimental, not automated by this script.** If full replacement is relevant to the user’s goal, explain what the experiment did and its limits; present component-level choices as well. Do not run the official installer or imply that `Inventory` installs or configures WinRust. The script cannot produce the patched build, set up its recovery or validate a sign-in.
 
 ### What has been shown
 
@@ -189,9 +191,9 @@ All of this comes from one PC in December 2026, with `HuhDept/WinRust` v0.8.9 bu
 - **Recovery:** after its main process was stopped, the watchdog brought Explorer back in about 1.6 seconds.
 - **Memory:** in the trial, the desktop processes used 158-202 MiB less than with a freshly started Explorer. Total memory use did not go down.
 
-**Not shown:** a restart or sign-in after the setup, days of use, games, anti-cheat, X3D core parking, HDR and several monitors. Explorer can still appear briefly at sign-in, because Windows starts it first.
+**Not shown:** a restart or sign-in after the setup, days of use, games, anti-cheat, X3D core parking, HDR rendering and several monitors. The display reported HDR enabled, but HDR application behavior was not tested. Explorer can still appear briefly at sign-in, because Windows starts it first.
 
-### Why it stays out
+### Why automated deployment is unfinished
 
 That setup worked because it left most of WinRust out. It used 4 of the 17 programs (`topbar`, `rust-explorer`, `rs-shell`, `reshell`), ran per user, kept `explorer.exe` as the registered Windows shell, and needed source changes for rustyfiles, autostart and recovery. Those changes would have to be redone and tested for every WinRust release, with a full Rust and MSVC toolchain on the user's PC.
 
@@ -205,8 +207,16 @@ The regular installer conflicts with rules of this skill:
 | Updater | Hourly task running as SYSTEM | Unattended elevated code from a flagged download |
 | `rs-shell`, Win+E | Starts autostart apps a second time, always opens its own file manager | Needs source patches to work with rustyfiles |
 
-It can be reconsidered as a separate experimental option once an unmodified official release passes Defender, these changes can be switched off, and restart, sign-in, anti-cheat and X3D parking have been tested on real hardware.
+A local build is not a way to bypass a security detection. Treat release and source provenance, native dependencies, signatures and antivirus results independently; never restore a quarantined package or add exclusions. The historical local build passing a scan does not establish that a new release is safe. A portable and reversible deployment, release-specific review, and real sign-in, recovery and compatibility testing remain unfinished.
+
+Before an independently reviewed experiment, inventory the current shell, file manager, Win+E and startup items; identify a tested, independent route to Task Manager and Explorer, back up each setting that would change, and confirm recovery works without the new shell or network. Do not overwrite another shell or its recovery. Test in a disposable VM or separate account first; document the actual shell registration and recovery path. This guidance is not an implementation or a promise that a VM proves hardware compatibility. Do not disable Windows security, core services, Search or gaming components merely to reduce process counts. Keep native Settings and file dialogs available.
+
+### Individual tools and overlap
+
+The advisory inventory lists rust-settings, rust-shortcuts, WinTools, WinRust Disk and rs-du separately. In one custom build, selected Settings/tool windows opened and a disk map and read-only NTFS analysis worked. Cleanup and all Settings functionality were not verified. The custom rs-du safeguards and route changes were local patches, not features guaranteed by upstream. Choose only needed roles; check existing mixers, brightness controls, file managers and hotkeys first. Use the user's audio player and Windows default-app UI rather than changing protected defaults. Application registration and a proposed default do not prove Windows accepted it.
+
+Kitab opened a test PDF; Rustic passed a test backup and restore. Neither establishes full format or system-image coverage. Quill is an unofficial Telegram beta, not a Windows replacement. An audit and source build were started for v2026.1225.7550; the saved progress report did not establish a completed audit, working login, multi-account notifications or a comparable benchmark. Source inspection raised questions about account limits and background notifications, and the app includes native dependencies. Do not claim account data is fully encrypted, compare its performance against an uncontrolled Telegram-only sample, migrate sessions or remove an existing client. Review the current version and test on explicitly authorized accounts before recommending it for sensitive use. Bolume and LumaTray are candidates, not verified recommendations; check for duplicate controls and monitor/HDR compatibility.
 
 ### If the PC already runs another shell
 
-The plan reports `Shell: other` when Explorer is not running and blocks Wisp, because both would handle the Win key. The other components still work. Leave the other shell and its recovery tools alone. An app that is already set up in another folder is reported as `present` and kept.
+The plan inspects the owner of the shell window and blocks Wisp when the owner is not Explorer or cannot be determined, because a launcher may already handle the Win key. Apply checks this again. An Explorer file window alone does not establish shell ownership. The other components still work. Leave the other shell and its recovery tools alone. An app that is already set up in another folder is reported as `present` and kept.

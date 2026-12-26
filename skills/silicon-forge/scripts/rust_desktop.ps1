@@ -5,6 +5,7 @@
 .DESCRIPTION
     Works in Windows PowerShell 5.1 and PowerShell 7+, without elevation and without replacing system files.
       List      Shows the catalogue in assets/rust-desktop.json.
+      Inventory Reports running or discoverable candidates and possible overlap. Does not install or change settings.
       DryRun    Default. Finds the current official releases and writes a plan with every change. Installs nothing.
       Apply     Installs exactly the approved plan. Needs -PlanPath and the code printed by DryRun in -ConfirmPlan.
       Verify    Compares files, registry, shortcuts and PATH with the journal and looks for autostart entries the apps added.
@@ -27,7 +28,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('List', 'DryRun', 'Apply', 'Verify', 'Rollback')]
+    [ValidateSet('List', 'Inventory', 'DryRun', 'Apply', 'Verify', 'Rollback')]
     [string]$Mode = 'DryRun',
     [string[]]$Components = @(),
     [string]$PlanPath = '',
@@ -133,6 +134,23 @@ function Invoke-GitHub($Path) {
 
 function Save-Asset($Url, $File) { Invoke-WebRequest -Uri $Url -OutFile $File -UseBasicParsing -TimeoutSec 600 }
 
+function Get-DesktopShell {
+    try {
+        if (-not ('SiliconForge.ShellOwner' -as [type])) {
+            Add-Type -Namespace SiliconForge -Name ShellOwner -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetShellWindow();
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint processId);
+'@
+        }
+        $window = [SiliconForge.ShellOwner]::GetShellWindow()
+        if ($window -eq [IntPtr]::Zero) { return 'unknown' }
+        [uint32]$owner = 0
+        [void][SiliconForge.ShellOwner]::GetWindowThreadProcessId($window, [ref]$owner)
+        $process = Get-Process -Id $owner -ErrorAction Stop
+        if ($process.ProcessName -ieq 'explorer') { 'explorer' } else { 'other' }
+    } catch { 'unknown' }
+}
+
 function Get-MachineState {
     if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) { return [pscustomobject]@{ Windows = $false; Build = 0; Arch = ''; Elevated = $false; SmartAppControl = 'unknown'; Antivirus = 'none'; Shell = 'unknown'; PermanentDeleteDrives = @() } }
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -158,7 +176,7 @@ function Get-MachineState {
         Windows = $true; Build = [Environment]::OSVersion.Version.Build; Arch = "$env:PROCESSOR_ARCHITECTURE"
         Elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
         SmartAppControl = $sac; Antivirus = $av; PermanentDeleteDrives = $drives
-        Shell = $(if (@(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId }).Count) { 'explorer' } else { 'other' })
+        Shell = Get-DesktopShell
     }
 }
 
@@ -253,6 +271,30 @@ function Remove-OtherStartupItem($Item) {
 function Get-UserSid { "$([Security.Principal.WindowsIdentity]::GetCurrent().User)" }
 function Get-RunningPaths { Get-Process | ForEach-Object { try { $_.Path } catch {} } | Where-Object { $_ } }
 function Find-ExistingCommand($Name) { $c = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $c.Source } }
+function Get-InstalledAppNames {
+    foreach ($key in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')) {
+        Get-ItemProperty $key -ErrorAction SilentlyContinue | ForEach-Object { if ($_.PSObject.Properties['DisplayName'] -and $_.DisplayName) { [string]$_.DisplayName } }
+    }
+}
+
+# Inventory is intentionally evidence, not a claim that an undiscovered app is absent.
+function Get-DesktopInventory($Catalogue, $Running, $Installed) {
+    foreach ($candidate in @(Get-Prop $Catalogue 'advisory' @())) {
+        $found = @()
+        foreach ($exe in @($candidate.executables)) {
+            $found += @($Running | Where-Object { (Split-Path $_ -Leaf) -ieq $exe })
+            $command = Find-ExistingCommand $exe
+            if ($command) { $found += $command }
+        }
+        foreach ($name in @(Get-Prop $candidate 'installedNames' @())) {
+            $found += @($Installed | Where-Object { $_ -ieq $name } | ForEach-Object { "Installed application: $_" })
+        }
+        $found = @($found | Select-Object -Unique)
+        [pscustomobject]@{ Id = $candidate.id; Name = $candidate.name; Role = $candidate.role
+            Status = $(if ($found.Count) { 'observed' } else { 'not-observed' }); Evidence = $found
+            Guidance = $candidate.guidance; Verification = $candidate.verification }
+    }
+}
 
 # ==============================================================================
 # 2. FILES, HASHES AND THE CATALOGUE
@@ -285,7 +327,7 @@ function Resolve-Selection([string[]]$Names) {
         elseif ($script:Manifest.sets.PSObject.Properties[$n]) { $script:Manifest.sets.$n }
         elseif ($script:Manifest.groups.PSObject.Properties[$n]) { $all | Where-Object { $_.group -eq $n -and -not (Get-Prop $_ 'alternativeTo') } | ForEach-Object { $_.id } }
         elseif (@($all | ForEach-Object { $_.id }) -contains $n) { $n }
-        elseif ($n -match 'winrust') { throw 'WinRust is a full shell replacement and is not part of this feature. See references/rust-desktop.md.' }
+        elseif ($n -match 'winrust') { throw 'WinRust shell replacement is experimental and not automated by this script. See references/rust-desktop.md.' }
         else { throw "Unknown component '$n'. Run -Mode List." }
     }
     $picked = @($all | Where-Object { $ids -contains $_.id })
@@ -420,12 +462,12 @@ function New-PlanFile($Selection, [bool]$WithHotkeys) {
     $entries = foreach ($c in $Selection) {
         $e = [ordered]@{ Id = $c.id; Name = $c.name; Replaces = $c.replaces; Benefit = $c.benefit; Maturity = $c.maturity; Caveats = @($c.caveats)
             Repo = $c.repo; RepoId = $c.repoId; License = $c.license; Exe = $c.exe; QuitArgs = "$(Get-Prop $c 'quitArgs' '')"; Attested = [bool](Get-Prop $c 'attested'); Status = 'install'; Reason = ''
-            TestedVersion = $c.testedVersion; DiffersFromTested = $false; Release = $null; Dir = ''; Changes = @() }
+            TestedVersion = $c.testedVersion; NeedsExplorer = [bool](Get-Prop $c 'needsExplorer'); DiffersFromTested = $false; Release = $null; Dir = ''; Changes = @() }
         try {
             if ($machine.Build -lt $c.minBuild) { throw "Needs Windows build $($c.minBuild) or later, this PC has $($machine.Build)." }
             if ($machine.Arch -ne 'AMD64') { throw "Only x64 Windows is supported, this PC reports $($machine.Arch)." }
-            if ((Get-Prop $c 'needsExplorer') -and $machine.Shell -eq 'other') { throw 'Explorer is not running as the Windows shell. Another shell already handles the Win key.' }
-            $owned = @(Get-Prop $c.integration 'commands' @()) | ForEach-Object { Find-ExistingCommand (Split-Path $_ -Leaf) } | Where-Object { $_ -and -not (Test-InRoot $_) }
+            if ((Get-Prop $c 'needsExplorer') -and $machine.Shell -ne 'explorer') { throw 'Explorer is not the observed shell, or the shell is unknown. A launcher could conflict with another shell.' }
+            $owned = @(@(Get-Prop $c.integration 'commands' @()) + @($c.exe) | ForEach-Object { Find-ExistingCommand (Split-Path $_ -Leaf) } | Where-Object { $_ -and -not (Test-InRoot $_) })
             if (-not $owned) { $owned = Find-ForeignCopy $c $running }
             if ($owned) { $e.Status = 'present'; $e.Reason = "Already installed: $(@($owned)[0])" }
             else {
@@ -710,6 +752,7 @@ function Invoke-Apply($Path, $Code, [bool]$WithRestorePoint) {
         if ($item.Status -eq 'install') {
             try {
                 if ($active -contains $item.Id) { throw "Already installed by an earlier run. Roll back $($item.Id) first to change its version." }
+                if (((Get-Prop $item 'NeedsExplorer' $false) -or $item.Id -eq 'wisp') -and $machine.Shell -ne 'explorer') { throw 'Explorer is no longer the observed shell; the planned launcher could conflict with another shell. Make a new plan.' }
                 if (-not (Test-InRoot $item.Dir)) { throw 'The plan points outside the install folder.' }
                 $record = Install-Package $item $machine
                 $record | Add-Member RolledBack $false
@@ -900,7 +943,7 @@ function Show-Plan($File) {
 # Dot-sourcing (tests) loads the functions only.
 if ($MyInvocation.InvocationName -ne '.') {
     try {
-        if ($Mode -in 'List', 'DryRun') { $script:Manifest = Read-Manifest $script:CataloguePath }
+        if ($Mode -in 'List', 'Inventory', 'DryRun') { $script:Manifest = Read-Manifest $script:CataloguePath }
         $ok = $true
         switch ($Mode) {
             'List' {
@@ -913,6 +956,7 @@ if ($MyInvocation.InvocationName -ne '.') {
                     }
                 }
             }
+            'Inventory' { $items = @(Get-DesktopInventory $script:Manifest @(Get-RunningPaths) @(Get-InstalledAppNames)); $items | ConvertTo-Json -Depth 6 }
             'DryRun' { $f = New-PlanFile (Resolve-Selection $Components) $Hotkeys.IsPresent; if ($Json) { $f | ConvertTo-Json -Depth 12 } else { Show-Plan $f } }
             'Apply' { $r = Invoke-Apply $PlanPath $ConfirmPlan (-not $SkipRestorePoint); $ok = -not @($r.Components | Where-Object { $_.Status -eq 'skipped' }).Count; $r | ConvertTo-Json -Depth 6 }
             'Verify' { $r = Invoke-Verify $CleanAutostart.IsPresent; $ok = $r.Ok; $r | ConvertTo-Json -Depth 4 }

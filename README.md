@@ -87,6 +87,8 @@ Say something like this and the agent offers Rust replacements for everyday Wind
 | Notepad, Photos, Paint, Snipping Tool, archives | RENotepad, Pixora, PaintCraft, HyperSnip, Ziplark |
 | Command line | ripgrep, fd, bat, eza, dust, bottom and more |
 
+`-Mode Inventory` reports selected running apps, PATH commands and exact uninstall names, including WinRust tools and possible overlaps. Missing evidence does not prove an app is absent. WinRust full-shell replacement is experimental and is not installed or recovered by this script.
+
 The first three are the recommended set and need Windows 11. On one test PC, reopening a folder with 3,200 files took 61 ms in rustyfiles and 731–785 ms in Explorer, while the very first open was slower. Your results will differ.
 
 The agent takes the current release from each project's own GitHub page, checks it, scans it with Microsoft Defender and shows a plan. It installs only after you agree, for your account only. Explorer keeps running the desktop and taskbar, and Ctrl+Shift+Esc still opens the Windows Task Manager. Most of these projects are young and unsigned. If your antivirus flags one, the agent skips it.

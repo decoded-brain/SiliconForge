@@ -161,7 +161,16 @@ try {
         if (@(Get-Prop $c.integration 'config' @() | Where-Object { $_.path -match '^\{app\}' }).Count) { Check (@(Get-Prop $c 'keep' @()).Count -gt 0) "$($c.id): portable settings need a keep list" }
     }
     Check (@($shipped.components | Where-Object { $_.id -eq 'wisp' })[0].needsExplorer) 'Wisp takes the Win key, so it must not run next to another shell'
-    Check (-not ($ids -match 'winrust')) 'WinRust must stay out of the catalogue'
+    Check (-not ($ids -match 'winrust')) 'Experimental WinRust must not be automatically installed'
+    Check (@($shipped.advisory | Where-Object { $_.id -eq 'winrust-shell' }).Count -eq 1) 'WinRust is available for advisory inventory'
+    Reset-Sim
+    $sim.running = @('C:\Apps\topbar.exe', 'C:\Apps\Telegram.exe')
+    $sim.commands['AIMP.exe'] = 'C:\Apps\AIMP.exe'
+    $inventory = @(Get-DesktopInventory $shipped $sim.running @('Quill'))
+    Check (@($inventory | Where-Object { $_.Id -eq 'winrust-shell' -and $_.Status -eq 'observed' }).Count -eq 1) 'Inventory observes a running shell component'
+    Check (@($inventory | Where-Object { $_.Id -eq 'aimp' -and $_.Status -eq 'observed' }).Count -eq 1) 'Inventory detects a command on PATH'
+    Check (@($inventory | Where-Object { $_.Id -eq 'quill' -and $_.Status -eq 'observed' -and $_.Evidence -contains 'Installed application: Quill' }).Count -eq 1) 'Inventory observes an exact uninstall registration'
+    Check (@($inventory | Where-Object { $_.Id -eq 'lumatray' -and $_.Status -eq 'not-observed' }).Count -eq 1) 'An unobserved app is not claimed absent'
     foreach ($id in $shipped.sets.recommended) { Check ($ids -contains $id) "Recommended set names an unknown component: $id" }
     Check (@($shipped.components | Where-Object { $_.maturity -eq 'preview' -and $shipped.sets.recommended -contains $_.id }).Count -eq 0) 'Preview components must not be in the recommended set'
 
@@ -218,6 +227,13 @@ try {
     Reset-Sim; $sim.machine.Shell = 'other'; $plan = Read-JsonFile (New-TestPlan @('files', 'launch')).Path
     Check ((Get-Result $plan 'launch').Status -eq 'blocked' -and (Get-Result $plan 'launch').Reason -match 'shell') 'A launcher is not added on top of another shell'
     Check ((Get-Result $plan 'files').Status -eq 'install') 'Other components do not depend on the shell'
+    Reset-Sim; $sim.machine.Shell = 'unknown'; $plan = Read-JsonFile (New-TestPlan @('launch')).Path
+    Check ((Get-Result $plan 'launch').Status -eq 'blocked') 'An unknown shell blocks a potentially conflicting launcher'
+    Reset-Sim; $sim.commands['launch.exe'] = 'C:\Existing\launch.exe'; $plan = Read-JsonFile (New-TestPlan @('launch')).Path
+    Check ((Get-Result $plan 'launch').Status -eq 'present') 'A GUI executable on PATH is kept rather than installed again'
+    Reset-Sim; $file = New-TestPlan @('launch'); $sim.machine.Shell = 'other'
+    $result = Invoke-TestApply $file
+    Check ((Get-Result $result 'launch').Status -eq 'skipped') 'Apply rechecks the shell if it changed after planning'
 
     # ---------- Approval ----------
     Reset-Sim; Set-Baseline; $before = Get-Snapshot; $file = New-TestPlan @('files', 'tool')
