@@ -107,7 +107,7 @@ $testManifest = @'
       "repo": "o/tool", "repoId": 3, "license": "MIT", "testedVersion": "1.0", "testedAsset": "tool-1.0-x86_64.zip", "asset": "^tool-[\\d.]+-x86_64\\.zip$", "exe": "tool.exe", "minBuild": 19041,
       "integration": { "commands": ["tool.exe"] } },
     { "id": "launch", "name": "Launch", "group": "apps", "replaces": "Start", "benefit": "b", "caveats": [], "maturity": "young",
-      "repo": "o/launch", "repoId": 4, "license": "MIT", "testedVersion": "v1", "testedAsset": "launch.exe", "asset": "^launch\\.exe$", "exe": "launch.exe", "quitArgs": "--quit", "minBuild": 22000,
+      "repo": "o/launch", "repoId": 4, "license": "MIT", "testedVersion": "v1", "testedAsset": "launch.exe", "asset": "^launch\\.exe$", "exe": "launch.exe", "quitArgs": "--quit", "needsExplorer": true, "minBuild": 22000,
       "integration": { "startMenu": true, "hotkey": "Ctrl+Alt+T", "autostart": { "name": "Launch", "args": "--hidden" }, "config": [ { "path": "{appdata}/launch/config.toml", "content": "win_key = true\n" } ],
         "contextMenu": [ { "on": "folder", "label": "Open in Launch", "args": "\"%1\"" }, { "on": [".zip"], "label": "Unpack", "args": "x \"%1\"" } ], "openWith": { "extensions": [".txt"], "args": "\"%1\"" } } }
   ] }
@@ -119,7 +119,7 @@ function Reset-Sim {
     [void](New-Item -ItemType Directory -Path $work)
     $script:sim = @{ reg = @{}; failOn = ''; calls = @(); releases = @{}; files = @{}; downloads = @(); scans = @(); detect = ''; quarantine = ''
         signature = 'unsigned'; attestation = [pscustomobject]@{ attestations = @(1) }; gh = 'unavailable'; restorePoints = 0; sid = 'S-1-5-21-1'; commands = @{}; running = @(); quit = @(); gone = ''; watch = $false; unrecorded = @(); startup = @()
-        machine = [pscustomobject]@{ Windows = $true; Build = 26300; Arch = 'AMD64'; Elevated = $false; SmartAppControl = 'off'; Antivirus = 'defender'; PermanentDeleteDrives = @('C:') } }
+        machine = [pscustomobject]@{ Windows = $true; Build = 26300; Arch = 'AMD64'; Elevated = $false; SmartAppControl = 'off'; Antivirus = 'defender'; Shell = 'explorer'; PermanentDeleteDrives = @('C:') } }
     $script:Root = Join-Path $work 'root'
     $script:StartMenu = Join-Path $work 'menu'
     $script:RegRoot = ''
@@ -160,6 +160,7 @@ try {
         foreach ($k in @(Get-Prop $c 'keep' @())) { Check ($k -match '^\w[\w.]*$') "$($c.id): unsafe keep entry $k" }
         if (@(Get-Prop $c.integration 'config' @() | Where-Object { $_.path -match '^\{app\}' }).Count) { Check (@(Get-Prop $c 'keep' @()).Count -gt 0) "$($c.id): portable settings need a keep list" }
     }
+    Check (@($shipped.components | Where-Object { $_.id -eq 'wisp' })[0].needsExplorer) 'Wisp takes the Win key, so it must not run next to another shell'
     Check (-not ($ids -match 'winrust')) 'WinRust must stay out of the catalogue'
     foreach ($id in $shipped.sets.recommended) { Check ($ids -contains $id) "Recommended set names an unknown component: $id" }
     Check (@($shipped.components | Where-Object { $_.maturity -eq 'preview' -and $shipped.sets.recommended -contains $_.id }).Count -eq 0) 'Preview components must not be in the recommended set'
@@ -201,6 +202,22 @@ try {
     Check ((Get-Result (Read-JsonFile (New-TestPlan @('files')).Path) 'files').Reason -match 'Windows build') 'Unsupported Windows builds are blocked'
     Reset-Sim; $sim.commands['tool.exe'] = 'C:\scoop\tool.exe'
     Check ((Get-Result (Read-JsonFile (New-TestPlan @('tool')).Path) 'tool').Status -eq 'present') 'An installed command is kept'
+
+    # A PC where someone already set these apps up, or where Explorer is not the shell.
+    $elsewhere = Join-Path (Join-Path $work 'elsewhere') 'launch.exe'
+    Reset-Sim; $sim.running = @($elsewhere)
+    $r = Get-Result (Read-JsonFile (New-TestPlan @('launch')).Path) 'launch'
+    Check ($r.Status -eq 'present' -and $r.Reason.Contains($elsewhere)) "A copy running from another folder is kept (got: $($r.Status) $($r.Reason))"
+    Reset-Sim; $sim.running = @((Join-Path (Join-Path $Root 'apps') 'launch.exe'))
+    Check ((Get-Result (Read-JsonFile (New-TestPlan @('launch')).Path) 'launch').Status -eq 'install') 'A copy of our own does not count as foreign'
+    Reset-Sim; $folderVerb = 'Software\Classes\Folder\shell\open\command'
+    Set-RegValue $folderVerb '' 'String' '="C:\Own\files.exe" "%1"'
+    Check ((Get-Result (Read-JsonFile (New-TestPlan @('files')).Path) 'files').Status -eq 'present') 'The same file manager in another folder is kept as the folder handler'
+    $sim.gone = 'Own.files'; Check ((Get-Result (Read-JsonFile (New-TestPlan @('files')).Path) 'files').Status -eq 'install') 'A leftover handler of a removed copy does not block the install'
+    Reset-Sim; Set-Baseline; Check ((Get-Result (Read-JsonFile (New-TestPlan @('files')).Path) 'files').Status -eq 'install') 'Another file manager can still be replaced'
+    Reset-Sim; $sim.machine.Shell = 'other'; $plan = Read-JsonFile (New-TestPlan @('files', 'launch')).Path
+    Check ((Get-Result $plan 'launch').Status -eq 'blocked' -and (Get-Result $plan 'launch').Reason -match 'shell') 'A launcher is not added on top of another shell'
+    Check ((Get-Result $plan 'files').Status -eq 'install') 'Other components do not depend on the shell'
 
     # ---------- Approval ----------
     Reset-Sim; Set-Baseline; $before = Get-Snapshot; $file = New-TestPlan @('files', 'tool')

@@ -134,6 +134,7 @@
       "exe": "wisp.exe",
       "minBuild": 22000,
       "quitArgs": "--quit",
+      "needsExplorer": true,
       "integration": {
         "startMenu": true,
         "autostart": {

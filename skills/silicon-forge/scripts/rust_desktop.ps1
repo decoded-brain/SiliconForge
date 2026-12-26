@@ -134,7 +134,7 @@ function Invoke-GitHub($Path) {
 function Save-Asset($Url, $File) { Invoke-WebRequest -Uri $Url -OutFile $File -UseBasicParsing -TimeoutSec 600 }
 
 function Get-MachineState {
-    if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) { return [pscustomobject]@{ Windows = $false; Build = 0; Arch = ''; Elevated = $false; SmartAppControl = 'unknown'; Antivirus = 'none'; PermanentDeleteDrives = @() } }
+    if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) { return [pscustomobject]@{ Windows = $false; Build = 0; Arch = ''; Elevated = $false; SmartAppControl = 'unknown'; Antivirus = 'none'; Shell = 'unknown'; PermanentDeleteDrives = @() } }
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
     $sac = 'off'
     try {
@@ -158,6 +158,7 @@ function Get-MachineState {
         Windows = $true; Build = [Environment]::OSVersion.Version.Build; Arch = "$env:PROCESSOR_ARCHITECTURE"
         Elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
         SmartAppControl = $sac; Antivirus = $av; PermanentDeleteDrives = $drives
+        Shell = $(if (@(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId }).Count) { 'explorer' } else { 'other' })
     }
 }
 
@@ -402,9 +403,20 @@ function Resolve-Release($Component) {
     [pscustomobject]@{ Tag = $tag; Published = ([datetime]$release.published_at).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture); Asset = $asset.name; Url = $asset.browser_download_url; Sha256 = $sha; Size = $asset.size }
 }
 
+function Find-ForeignCopy($Component, $Running) {
+    # The same app set up outside this script. A second copy would compete with it for keys, autostart and folders.
+    $exe = Split-Path $Component.exe -Leaf
+    $Running | Where-Object { (Split-Path $_ -Leaf) -eq $exe -and -not (Test-InRoot $_) } | Select-Object -First 1
+    if (Get-Prop $Component.integration 'folders') {
+        $command = (Get-RegValue 'Software\Classes\Folder\shell\open\command' '').Data.TrimStart('=')
+        if ($command -match "[\\/]$([regex]::Escape($exe))(`"|\s|$)" -and $command.IndexOf($script:Root, [StringComparison]::OrdinalIgnoreCase) -lt 0 -and (Test-CommandProgram $command)) { $command }
+    }
+}
+
 function New-PlanFile($Selection, [bool]$WithHotkeys) {
     $machine = Get-MachineState
     if (-not $machine.Windows) { throw 'A plan needs Windows. Run this with Windows PowerShell, not in WSL.' }
+    $running = @(Get-RunningPaths | Select-Object -Unique)
     $entries = foreach ($c in $Selection) {
         $e = [ordered]@{ Id = $c.id; Name = $c.name; Replaces = $c.replaces; Benefit = $c.benefit; Maturity = $c.maturity; Caveats = @($c.caveats)
             Repo = $c.repo; RepoId = $c.repoId; License = $c.license; Exe = $c.exe; QuitArgs = "$(Get-Prop $c 'quitArgs' '')"; Attested = [bool](Get-Prop $c 'attested'); Status = 'install'; Reason = ''
@@ -412,7 +424,9 @@ function New-PlanFile($Selection, [bool]$WithHotkeys) {
         try {
             if ($machine.Build -lt $c.minBuild) { throw "Needs Windows build $($c.minBuild) or later, this PC has $($machine.Build)." }
             if ($machine.Arch -ne 'AMD64') { throw "Only x64 Windows is supported, this PC reports $($machine.Arch)." }
+            if ((Get-Prop $c 'needsExplorer') -and $machine.Shell -eq 'other') { throw 'Explorer is not running as the Windows shell. Another shell already handles the Win key.' }
             $owned = @(Get-Prop $c.integration 'commands' @()) | ForEach-Object { Find-ExistingCommand (Split-Path $_ -Leaf) } | Where-Object { $_ -and -not (Test-InRoot $_) }
+            if (-not $owned) { $owned = Find-ForeignCopy $c $running }
             if ($owned) { $e.Status = 'present'; $e.Reason = "Already installed: $(@($owned)[0])" }
             else {
                 $r = Resolve-Release $c
