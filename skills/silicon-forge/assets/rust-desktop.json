@@ -1,0 +1,913 @@
+{
+  "schema": 1,
+  "sets": {
+    "recommended": [
+      "rustyfiles",
+      "wisp",
+      "hypertask"
+    ]
+  },
+  "groups": {
+    "files": "File managers",
+    "launcher": "Start and search",
+    "system": "Task managers",
+    "apps": "Everyday apps",
+    "terminal": "Terminal apps",
+    "cli": "Command line tools"
+  },
+  "components": [
+    {
+      "id": "rustyfiles",
+      "name": "rustyfiles",
+      "group": "files",
+      "replaces": "File Explorer windows",
+      "benefit": "Folders open in a fast window with tabs, dual panes, archives as folders, previews on Space and quick search on Alt+Space (HyperSearch).",
+      "caveats": [
+        "Unsigned, and Defender sometimes flags it. If that happens it is skipped.",
+        "Stays in the background after the first start and takes Win+E with a keyboard hook.",
+        "Copies keep NTFS streams but not explicit permissions. Use robocopy /COPY:DATS for those.",
+        "Automatic updates are turned off so files stay verified. Update through a new plan."
+      ],
+      "maturity": "young",
+      "repo": "gelenmedya/rustyfiles",
+      "repoId": 1449695486,
+      "license": "MIT",
+      "testedVersion": "v1.3.4",
+      "testedAsset": "rustyfiles-win-Portable.zip",
+      "asset": "^rustyfiles-win-Portable\\.zip$",
+      "exe": "current/rustyfiles.exe",
+      "minBuild": 22000,
+      "keep": [
+        "data"
+      ],
+      "owns": [
+        "Software\\Classes\\CLSID\\{DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7}\\",
+        "Software\\Classes\\CLSID\\{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}\\",
+        "Software\\rustyfiles\\",
+        "Software\\Classes\\rustyfiles.Archive\\",
+        "Software\\RegisteredApplications|rustyfiles",
+        "Software\\Classes\\.zip\\OpenWithProgids|rustyfiles.Archive",
+        "Software\\Classes\\.7z\\OpenWithProgids|rustyfiles.Archive",
+        "Software\\Classes\\.rar\\OpenWithProgids|rustyfiles.Archive",
+        "Software\\Classes\\.tar\\OpenWithProgids|rustyfiles.Archive",
+        "Software\\Classes\\.tgz\\OpenWithProgids|rustyfiles.Archive",
+        "Software\\Classes\\.txz\\OpenWithProgids|rustyfiles.Archive",
+        "Software\\Classes\\.tzst\\OpenWithProgids|rustyfiles.Archive",
+        "Software\\Classes\\.tbz2\\OpenWithProgids|rustyfiles.Archive",
+        "Software\\Classes\\.tbz\\OpenWithProgids|rustyfiles.Archive",
+        "Software\\Classes\\.gz\\OpenWithProgids|rustyfiles.Archive",
+        "Software\\Classes\\.bz2\\OpenWithProgids|rustyfiles.Archive",
+        "Software\\Classes\\.xz\\OpenWithProgids|rustyfiles.Archive",
+        "Software\\Classes\\.zst\\OpenWithProgids|rustyfiles.Archive"
+      ],
+      "integration": {
+        "folders": true,
+        "startMenu": true,
+        "config": [
+          {
+            "path": "{app}/data/settings.toml",
+            "content": "confirm_delete = \"always\"\nfast_recycle = false\ncopy_verify = \"quick\"\nrun_in_background = true\nauto_update = false\n"
+          }
+        ]
+      }
+    },
+    {
+      "id": "arke",
+      "name": "Arke",
+      "group": "files",
+      "replaces": "File Explorer windows, as a second file manager",
+      "benefit": "A second fast file manager in the folder context menu. Useful when rustyfiles is blocked.",
+      "caveats": [
+        "Not made the folder handler: it removes such registrations itself.",
+        "AGPL-3.0. Automatic updates are turned off."
+      ],
+      "maturity": "young",
+      "repo": "Koimsurai/Arke",
+      "repoId": 1450525814,
+      "license": "AGPL-3.0",
+      "testedVersion": "v0.15.0",
+      "testedAsset": "arke-0.15.0.exe",
+      "asset": "^arke-[\\d.]+\\.exe$",
+      "exe": "arke.exe",
+      "minBuild": 22000,
+      "attested": true,
+      "quitArgs": "--quit",
+      "alternativeTo": "rustyfiles",
+      "integration": {
+        "startMenu": true,
+        "contextMenu": [
+          {
+            "on": [
+              "folder",
+              "background"
+            ],
+            "label": "Open in Arke",
+            "args": "\"%V\""
+          }
+        ],
+        "config": [
+          {
+            "path": "{appdata}/Arke/settings.json",
+            "content": "{ \"update_auto\": false, \"confirm_recycle\": true }\n"
+          }
+        ]
+      }
+    },
+    {
+      "id": "wisp",
+      "name": "Wisp",
+      "group": "launcher",
+      "replaces": "Start menu and app search on the Win key",
+      "benefit": "The Win key opens a launcher for apps, files, windows, settings and calculations. The Windows taskbar and the other Win shortcuts stay.",
+      "caveats": [
+        "Unsigned, one resident process with a keyboard hook. Leave it out on a PC tuned only for competitive games.",
+        "The key may still open Start while an elevated window is in front.",
+        "Start with Ctrl+Esc or a click on the taskbar button still works."
+      ],
+      "maturity": "young",
+      "repo": "SumirSeth/wisp",
+      "repoId": 1436056460,
+      "license": "MIT",
+      "testedVersion": "v0.11.4",
+      "testedAsset": "wisp-v0.11.4-x86_64-windows.zip",
+      "asset": "^wisp-v[\\d.]+-x86_64-windows\\.zip$",
+      "exe": "wisp.exe",
+      "minBuild": 22000,
+      "quitArgs": "--quit",
+      "needsExplorer": true,
+      "integration": {
+        "startMenu": true,
+        "autostart": {
+          "name": "Wisp",
+          "args": ""
+        },
+        "config": [
+          {
+            "path": "{appdata}/wisp/config.toml",
+            "content": "win_key = true\nwin_number_keys = false\ndock = false\nhide_taskbar = false\nposition = \"center\"\n"
+          },
+          {
+            "path": "{appdata}/wisp/portable.txt",
+            "content": "{exe}\n"
+          }
+        ]
+      }
+    },
+    {
+      "id": "hypertask",
+      "name": "HyperTask",
+      "group": "system",
+      "replaces": "Task Manager for everyday use",
+      "benefit": "A process and performance view that stays responsive under load. Ctrl+Shift+Esc keeps opening the Windows Task Manager.",
+      "caveats": [
+        "Unsigned. Its own option to replace Task Manager needs admin rights and is left off."
+      ],
+      "maturity": "young",
+      "repo": "gelenmedya/hypertask",
+      "repoId": 1483487231,
+      "license": "MIT",
+      "testedVersion": "v0.3.1",
+      "testedAsset": "hypertask-0.3.1-x64.zip",
+      "asset": "^hypertask-[\\d.]+-x64\\.zip$",
+      "exe": "hypertask.exe",
+      "minBuild": 19041,
+      "integration": {
+        "startMenu": true,
+        "hotkey": "Ctrl+Alt+T"
+      }
+    },
+    {
+      "id": "rustwtm",
+      "name": "RustWTM",
+      "group": "system",
+      "replaces": "Resource Monitor and advanced monitoring",
+      "benefit": "Detailed process, service and hardware monitoring on demand.",
+      "caveats": [
+        "Adds itself to autostart on first launch. Run Verify with -CleanAutostart afterwards.",
+        "Its service, limits and fan control are not installed."
+      ],
+      "maturity": "young",
+      "repo": "RustWTM/RustWTM",
+      "repoId": 1425760656,
+      "license": "MIT",
+      "testedVersion": "v0.46.0",
+      "testedAsset": "rustwtm-x86_64-pc-windows-msvc.zip",
+      "asset": "^rustwtm-x86_64-pc-windows-msvc\\.zip$",
+      "exe": "rustwtm.exe",
+      "minBuild": 22000,
+      "attested": true,
+      "owns": [
+        "Software\\RustWTM\\",
+        "Software\\Classes\\AppUserModelId\\RustWTM.TaskManager\\"
+      ],
+      "integration": {
+        "startMenu": true
+      }
+    },
+    {
+      "id": "renotepad",
+      "name": "RENotepad",
+      "group": "apps",
+      "replaces": "Notepad",
+      "benefit": "Starts fast, opens large text files, tables, PDFs and Office files read-only, and restores the session.",
+      "caveats": [
+        "Unsigned. Becomes the default editor only if you choose it in Settings."
+      ],
+      "maturity": "young",
+      "repo": "nikkoxgonzales/RENotepad",
+      "repoId": 1416830550,
+      "license": "MIT",
+      "testedVersion": "v0.30.0",
+      "testedAsset": "RENotepad-0.30.0-portable.zip",
+      "asset": "^RENotepad-[\\d.]+-portable\\.zip$",
+      "exe": "RENotepad.exe",
+      "minBuild": 19041,
+      "attested": true,
+      "keep": [
+        "portable.ini",
+        "session"
+      ],
+      "owns": [
+        "Software\\Nikko Gonzales\\RENotepad\\",
+        "Software\\Classes\\RENotepad.txt\\",
+        "Software\\RegisteredApplications|RENotepad"
+      ],
+      "integration": {
+        "startMenu": true,
+        "hotkey": "Ctrl+Alt+N",
+        "contextMenu": [
+          {
+            "on": "file",
+            "label": "Edit with RENotepad",
+            "args": "\"%1\""
+          }
+        ],
+        "openWith": {
+          "extensions": [
+            ".txt",
+            ".log",
+            ".ini",
+            ".cfg",
+            ".conf",
+            ".md",
+            ".csv",
+            ".json",
+            ".xml",
+            ".yaml",
+            ".yml",
+            ".toml"
+          ],
+          "args": "\"%1\""
+        },
+        "config": [
+          {
+            "path": "{app}/portable.ini",
+            "content": "fCheckUpdates=0\n"
+          }
+        ]
+      }
+    },
+    {
+      "id": "pixora",
+      "name": "Pixora",
+      "group": "apps",
+      "replaces": "Photos",
+      "benefit": "Opens a photo with its whole folder, including HEIC and camera RAW, and converts or edits copies.",
+      "caveats": [
+        "Unsigned, very new project with few users.",
+        "Becomes the default viewer only if you choose it in Settings."
+      ],
+      "maturity": "young",
+      "repo": "Galaxy-VN/Pixora",
+      "repoId": 1477487013,
+      "license": "MIT",
+      "testedVersion": "v0.15.0",
+      "testedAsset": "Pixora-0.15.0-portable-x64.exe",
+      "asset": "^Pixora-[\\d.]+-portable-x64\\.exe$",
+      "exe": "pixora.exe",
+      "minBuild": 19041,
+      "integration": {
+        "startMenu": true,
+        "openWith": {
+          "extensions": [
+            ".png",
+            ".jpg",
+            ".jpeg",
+            ".gif",
+            ".webp",
+            ".bmp",
+            ".tif",
+            ".tiff",
+            ".avif",
+            ".heic"
+          ],
+          "args": "\"%1\""
+        },
+        "config": [
+          {
+            "path": "{localappdata}/Pixora/settings.json",
+            "content": "{ \"auto-update\": false }\n"
+          }
+        ]
+      }
+    },
+    {
+      "id": "viewskater",
+      "name": "ViewSkater",
+      "group": "apps",
+      "replaces": "Photos, for large folders",
+      "benefit": "Scrubs through thousands of images without waiting.",
+      "caveats": [
+        "Unsigned. A viewer only. Needs a GPU that supports 8192-pixel textures."
+      ],
+      "maturity": "young",
+      "repo": "ggand0/viewskater",
+      "repoId": 1176374571,
+      "license": "Apache-2.0",
+      "testedVersion": "0.4.0",
+      "testedAsset": "viewskater-egui_0.4.0.exe",
+      "asset": "^viewskater-egui_[\\d.]+\\.exe$",
+      "exe": "viewskater.exe",
+      "minBuild": 19041,
+      "alternativeTo": "pixora",
+      "integration": {
+        "startMenu": true,
+        "contextMenu": [
+          {
+            "on": "folder",
+            "label": "Browse images in ViewSkater",
+            "args": "\"%1\""
+          }
+        ]
+      }
+    },
+    {
+      "id": "paintcraft",
+      "name": "PaintCraft",
+      "group": "apps",
+      "replaces": "Paint",
+      "benefit": "Layers and a simple mode that stays close to classic Paint.",
+      "caveats": [
+        "Unsigned, early version. Exporting to PNG or JPEG flattens layers, so keep the .pcnd project."
+      ],
+      "maturity": "young",
+      "repo": "replicraft/PaintCraft",
+      "repoId": 1412158112,
+      "license": "MIT",
+      "testedVersion": "v0.2.0",
+      "testedAsset": "paintcraft-0.2.0-windows-x64-portable.zip",
+      "asset": "^paintcraft-[\\d.]+-windows-x64-portable\\.zip$",
+      "exe": "paintcraft.exe",
+      "minBuild": 19041,
+      "integration": {
+        "startMenu": true,
+        "openWith": {
+          "extensions": [
+            ".png",
+            ".jpg",
+            ".jpeg",
+            ".bmp"
+          ],
+          "args": "\"%1\""
+        }
+      }
+    },
+    {
+      "id": "hypersnip",
+      "name": "HyperSnip",
+      "group": "apps",
+      "replaces": "Snipping Tool",
+      "benefit": "Screenshots with arrows, blur and text, and short GIFs. Win+Shift+S keeps opening the Windows tool.",
+      "caveats": [
+        "Preview quality: only pre-releases exist. Unsigned."
+      ],
+      "maturity": "preview",
+      "repo": "gelenmedya/hypersnip",
+      "repoId": 1502953968,
+      "license": "MIT",
+      "testedVersion": "v0.2.3",
+      "testedAsset": "hypersnip-0.2.3-x64.zip",
+      "asset": "^hypersnip-[\\d.]+-x64\\.zip$",
+      "exe": "hypersnip.exe",
+      "minBuild": 22000,
+      "prerelease": true,
+      "owns": [
+        "Software\\Classes\\AppUserModelId\\HyperSnip\\",
+        "Software\\Classes\\hypersnip\\",
+        "Software\\Classes\\CLSID\\{D69668B0-B015-4375-87AF-A75F08D825E3}\\"
+      ],
+      "integration": {
+        "startMenu": true,
+        "startArgs": "--snip",
+        "hotkey": "Ctrl+Alt+S"
+      }
+    },
+    {
+      "id": "ziplark",
+      "name": "Ziplark",
+      "group": "apps",
+      "replaces": "Built-in archive extraction",
+      "benefit": "Unpacks ZIP, 7z, RAR and more from the context menu into a new folder. Also a command line tool.",
+      "caveats": [
+        "Unsigned. A console window shows while it works."
+      ],
+      "maturity": "young",
+      "repo": "zhitongblog/ziplark",
+      "repoId": 1269954626,
+      "license": "MIT",
+      "testedVersion": "v0.7.0",
+      "testedAsset": "ziplark-v0.7.0-x86_64-pc-windows-msvc.zip",
+      "asset": "^ziplark-v[\\d.]+-x86_64-pc-windows-msvc\\.zip$",
+      "exe": "ziplark.exe",
+      "minBuild": 19041,
+      "integration": {
+        "commands": [
+          "ziplark.exe"
+        ],
+        "contextMenu": [
+          {
+            "on": [
+              ".zip",
+              ".7z",
+              ".rar",
+              ".tar",
+              ".gz",
+              ".bz2",
+              ".xz",
+              ".zst",
+              ".tgz"
+            ],
+            "label": "Extract here with Ziplark",
+            "args": "extract-here \"%1\""
+          },
+          {
+            "on": "folder",
+            "label": "Compress to ZIP with Ziplark",
+            "args": "compress-zip \"%1\""
+          }
+        ]
+      }
+    },
+    {
+      "id": "krokiet",
+      "name": "Krokiet",
+      "group": "apps",
+      "replaces": "Storage cleanup recommendations",
+      "benefit": "Finds duplicate files, similar images and empty folders.",
+      "caveats": [
+        "It deletes what you select. Check the list, and see which drives bypass the Recycle Bin.",
+        "Unsigned. GPL-3.0."
+      ],
+      "maturity": "established",
+      "repo": "qarmin/czkawka",
+      "repoId": 292065578,
+      "license": "GPL-3.0",
+      "testedVersion": "12.0.2",
+      "testedAsset": "windows_krokiet_on_windows_all_backends.zip",
+      "asset": "^windows_krokiet_on_windows_all_backends\\.zip$",
+      "exe": "krokiet.exe",
+      "minBuild": 19041,
+      "integration": {
+        "startMenu": true
+      }
+    },
+    {
+      "id": "alacritty",
+      "name": "Alacritty",
+      "group": "terminal",
+      "replaces": "Windows Terminal, optional",
+      "benefit": "A minimal GPU terminal. Your default terminal and profiles stay as they are.",
+      "caveats": [
+        "Unsigned. No tabs or settings window."
+      ],
+      "maturity": "established",
+      "repo": "alacritty/alacritty",
+      "repoId": 51980455,
+      "license": "Apache-2.0",
+      "testedVersion": "v0.17.0",
+      "testedAsset": "Alacritty-v0.17.0-portable.exe",
+      "asset": "^Alacritty-v[\\d.]+-portable\\.exe$",
+      "exe": "alacritty.exe",
+      "minBuild": 19041,
+      "integration": {
+        "startMenu": true,
+        "contextMenu": [
+          {
+            "on": [
+              "folder",
+              "background"
+            ],
+            "label": "Open Alacritty here",
+            "args": "--working-directory \"%V\""
+          }
+        ]
+      }
+    },
+    {
+      "id": "yazi",
+      "name": "Yazi",
+      "group": "terminal",
+      "replaces": "dir and cd, as a terminal file manager",
+      "benefit": "Browse, preview and move files without leaving the terminal.",
+      "caveats": [
+        "Unsigned. File type previews need file.exe, for example from Git for Windows."
+      ],
+      "maturity": "established",
+      "repo": "sxyazi/yazi",
+      "repoId": 663900193,
+      "license": "MIT",
+      "testedVersion": "v26.9.1",
+      "testedAsset": "yazi-x86_64-pc-windows-msvc.zip",
+      "asset": "^yazi-x86_64-pc-windows-msvc\\.zip$",
+      "exe": "yazi.exe",
+      "minBuild": 19041,
+      "integration": {
+        "commands": [
+          "yazi.exe",
+          "ya.exe"
+        ]
+      }
+    },
+    {
+      "id": "ripgrep",
+      "name": "ripgrep",
+      "group": "cli",
+      "replaces": "findstr",
+      "benefit": "rg searches text in whole folders.",
+      "caveats": [],
+      "maturity": "established",
+      "repo": "BurntSushi/ripgrep",
+      "repoId": 53631945,
+      "license": "Unlicense OR MIT",
+      "testedVersion": "16.0.0",
+      "testedAsset": "ripgrep-16.0.0-x86_64-pc-windows-msvc.zip",
+      "asset": "^ripgrep-[\\d.]+-x86_64-pc-windows-msvc\\.zip$",
+      "exe": "rg.exe",
+      "minBuild": 19041,
+      "attested": true,
+      "integration": {
+        "commands": [
+          "rg.exe"
+        ]
+      }
+    },
+    {
+      "id": "fd",
+      "name": "fd",
+      "group": "cli",
+      "replaces": "where and dir /s",
+      "benefit": "fd finds files by name in folder trees.",
+      "caveats": [
+        "In one flat folder plain dir can be faster."
+      ],
+      "maturity": "established",
+      "repo": "sharkdp/fd",
+      "repoId": 90793418,
+      "license": "Apache-2.0 OR MIT",
+      "testedVersion": "v10.5.2",
+      "testedAsset": "fd-v10.5.2-x86_64-pc-windows-msvc.zip",
+      "asset": "^fd-v[\\d.]+-x86_64-pc-windows-msvc\\.zip$",
+      "exe": "fd.exe",
+      "minBuild": 19041,
+      "attested": true,
+      "integration": {
+        "commands": [
+          "fd.exe"
+        ]
+      }
+    },
+    {
+      "id": "bat",
+      "name": "bat",
+      "group": "cli",
+      "replaces": "type and more",
+      "benefit": "bat shows files with syntax highlighting and line numbers.",
+      "caveats": [],
+      "maturity": "established",
+      "repo": "sharkdp/bat",
+      "repoId": 130464961,
+      "license": "Apache-2.0 OR MIT",
+      "testedVersion": "v0.27.0",
+      "testedAsset": "bat-v0.27.0-x86_64-pc-windows-msvc.zip",
+      "asset": "^bat-v[\\d.]+-x86_64-pc-windows-msvc\\.zip$",
+      "exe": "bat.exe",
+      "minBuild": 19041,
+      "integration": {
+        "commands": [
+          "bat.exe"
+        ]
+      }
+    },
+    {
+      "id": "eza",
+      "name": "eza",
+      "group": "cli",
+      "replaces": "dir and tree",
+      "benefit": "eza lists folders with colors, a tree view and Git status.",
+      "caveats": [],
+      "maturity": "established",
+      "repo": "eza-community/eza",
+      "repoId": 671832156,
+      "license": "EUPL-1.2",
+      "testedVersion": "v0.23.5",
+      "testedAsset": "eza.exe_x86_64-pc-windows-gnu.zip",
+      "asset": "^eza\\.exe_x86_64-pc-windows-gnu\\.zip$",
+      "exe": "eza.exe",
+      "minBuild": 19041,
+      "integration": {
+        "commands": [
+          "eza.exe"
+        ]
+      }
+    },
+    {
+      "id": "zoxide",
+      "name": "zoxide",
+      "group": "cli",
+      "replaces": "cd",
+      "benefit": "z jumps to folders you use often.",
+      "caveats": [
+        "Needs one line in your PowerShell profile. The script does not edit profiles."
+      ],
+      "maturity": "established",
+      "repo": "ajeetdsouza/zoxide",
+      "repoId": 245166720,
+      "license": "MIT",
+      "testedVersion": "v0.11.0",
+      "testedAsset": "zoxide-0.11.0-x86_64-pc-windows-msvc.zip",
+      "asset": "^zoxide-[\\d.]+-x86_64-pc-windows-msvc\\.zip$",
+      "exe": "zoxide.exe",
+      "minBuild": 19041,
+      "attested": true,
+      "integration": {
+        "commands": [
+          "zoxide.exe"
+        ]
+      }
+    },
+    {
+      "id": "dust",
+      "name": "dust",
+      "group": "cli",
+      "replaces": "folder sizes in Properties",
+      "benefit": "dust shows what takes space in a folder.",
+      "caveats": [],
+      "maturity": "established",
+      "repo": "bootandy/dust",
+      "repoId": 125563061,
+      "license": "Apache-2.0",
+      "testedVersion": "v1.2.8",
+      "testedAsset": "dust-v1.2.8-x86_64-pc-windows-msvc.zip",
+      "asset": "^dust-v[\\d.]+-x86_64-pc-windows-msvc\\.zip$",
+      "exe": "dust.exe",
+      "minBuild": 19041,
+      "integration": {
+        "commands": [
+          "dust.exe"
+        ]
+      }
+    },
+    {
+      "id": "bottom",
+      "name": "bottom",
+      "group": "cli",
+      "replaces": "tasklist and typeperf",
+      "benefit": "btm is a live process and resource monitor in the terminal.",
+      "caveats": [],
+      "maturity": "established",
+      "repo": "ClementTsang/bottom",
+      "repoId": 205042455,
+      "license": "MIT",
+      "testedVersion": "0.16.0",
+      "testedAsset": "bottom_x86_64-pc-windows-msvc.zip",
+      "asset": "^bottom_x86_64-pc-windows-msvc\\.zip$",
+      "exe": "btm.exe",
+      "minBuild": 19041,
+      "attested": true,
+      "integration": {
+        "commands": [
+          "btm.exe"
+        ]
+      }
+    },
+    {
+      "id": "procs",
+      "name": "procs",
+      "group": "cli",
+      "replaces": "tasklist",
+      "benefit": "procs lists processes with ports, search and a tree.",
+      "caveats": [],
+      "maturity": "established",
+      "repo": "dalance/procs",
+      "repoId": 167957539,
+      "license": "MIT",
+      "testedVersion": "v0.14.12",
+      "testedAsset": "procs-v0.14.12-x86_64-windows.zip",
+      "asset": "^procs-v[\\d.]+-x86_64-windows\\.zip$",
+      "exe": "procs.exe",
+      "minBuild": 19041,
+      "integration": {
+        "commands": [
+          "procs.exe"
+        ]
+      }
+    },
+    {
+      "id": "dysk",
+      "name": "dysk",
+      "group": "cli",
+      "replaces": "fsutil volume and Get-Volume",
+      "benefit": "dysk lists drives with free space.",
+      "caveats": [],
+      "maturity": "established",
+      "repo": "Canop/dysk",
+      "repoId": 302749270,
+      "license": "MIT",
+      "testedVersion": "v3.8.2",
+      "testedAsset": "dysk-v3.8.2-x86_64-pc-windows-gnu.zip",
+      "asset": "^dysk-v[\\d.]+-x86_64-pc-windows-gnu\\.zip$",
+      "exe": "dysk.exe",
+      "minBuild": 19041,
+      "integration": {
+        "commands": [
+          "dysk.exe"
+        ]
+      }
+    },
+    {
+      "id": "hexyl",
+      "name": "hexyl",
+      "group": "cli",
+      "replaces": "Format-Hex",
+      "benefit": "hexyl shows binary files in color.",
+      "caveats": [],
+      "maturity": "established",
+      "repo": "sharkdp/hexyl",
+      "repoId": 156294298,
+      "license": "Apache-2.0 OR MIT",
+      "testedVersion": "v0.17.0",
+      "testedAsset": "hexyl-v0.17.0-x86_64-pc-windows-msvc.zip",
+      "asset": "^hexyl-v[\\d.]+-x86_64-pc-windows-msvc\\.zip$",
+      "exe": "hexyl.exe",
+      "minBuild": 19041,
+      "integration": {
+        "commands": [
+          "hexyl.exe"
+        ]
+      }
+    }
+  ],
+  "advisory": [
+    {
+      "id": "winrust-shell",
+      "name": "WinRust shell",
+      "role": "desktop, taskbar and tray",
+      "executables": [
+        "topbar.exe",
+        "rs-shell.exe",
+        "reshell.exe",
+        "rust-explorer.exe"
+      ],
+      "guidance": "Experimental source-built shell; no automated installation. Check existing launchers and recovery before considering it.",
+      "verification": "Patched v0.8.9 ran in one session; sign-in and restart unverified."
+    },
+    {
+      "id": "winrust-settings",
+      "name": "WinRust Settings",
+      "role": "settings",
+      "executables": [
+        "rust-settings.exe"
+      ],
+      "guidance": "Compare with Windows Settings and keep unsupported pages available.",
+      "verification": "Selected pages opened in one custom build; coverage is incomplete."
+    },
+    {
+      "id": "winrust-shortcuts",
+      "name": "WinRust Shortcuts",
+      "role": "keyboard shortcuts",
+      "executables": [
+        "rust-shortcuts.exe"
+      ],
+      "guidance": "Check for overlapping hotkeys and preserve emergency recovery.",
+      "verification": "Opened in one custom build; physical Win+I was not tested."
+    },
+    {
+      "id": "winrust-tools",
+      "name": "WinRust WinTools",
+      "role": "system utilities",
+      "executables": [
+        "wintools.exe"
+      ],
+      "guidance": "Select individual tools; compare existing audio, calculator and administration apps.",
+      "verification": "Selected windows opened in one custom build; destructive operations were not tested."
+    },
+    {
+      "id": "winrust-disk",
+      "name": "WinRust Disk",
+      "role": "disk analysis",
+      "executables": [
+        "wiztree.exe"
+      ],
+      "guidance": "NTFS analysis may require elevation; do not confuse with the unrelated WizTree product.",
+      "verification": "Read-only disk map opened once on one machine."
+    },
+    {
+      "id": "winrust-rsdu",
+      "name": "WinRust rs-du",
+      "role": "disk analysis and cleanup",
+      "executables": [
+        "rs-du.exe"
+      ],
+      "guidance": "Avoid automatic cleanup; review each target and ensure independent backups.",
+      "verification": "Read-only NTFS analysis tested; cleanup not tested."
+    },
+    {
+      "id": "kitab",
+      "name": "Kitab",
+      "role": "PDF and EPUB",
+      "executables": [
+        "kitab.exe"
+      ],
+      "guidance": "Compare existing readers and preserve file defaults unless explicitly changed.",
+      "verification": "A PDF opened in one session; EPUB not verified.",
+      "installedNames": [
+        "Kitab"
+      ]
+    },
+    {
+      "id": "rustic",
+      "name": "Rustic",
+      "role": "file backup",
+      "executables": [
+        "rustic.exe"
+      ],
+      "guidance": "Choose a backup destination and test restoration; not a complete Windows system image.",
+      "verification": "Test repository, check and file restoration succeeded once."
+    },
+    {
+      "id": "quill",
+      "name": "Quill",
+      "role": "Telegram client",
+      "executables": [
+        "quill.exe"
+      ],
+      "guidance": "Review source, account security and multi-account support; keep existing clients until the user chooses otherwise.",
+      "verification": "An audit and source build were started for beta v2026.1225.7550; completion, real accounts and comparable performance are not established.",
+      "installedNames": [
+        "Quill"
+      ]
+    },
+    {
+      "id": "telegram",
+      "name": "Telegram Desktop",
+      "role": "Telegram client",
+      "executables": [
+        "Telegram.exe"
+      ],
+      "guidance": "May coexist with another client; do not remove accounts or alter its data.",
+      "verification": "Detection only.",
+      "installedNames": [
+        "Telegram Desktop"
+      ]
+    },
+    {
+      "id": "aimp",
+      "name": "AIMP",
+      "role": "audio playback",
+      "executables": [
+        "AIMP.exe"
+      ],
+      "guidance": "Consider existing player before proposing another; keep defaults under user control.",
+      "verification": "Detection only; no universal preference.",
+      "installedNames": [
+        "AIMP"
+      ]
+    },
+    {
+      "id": "bolume",
+      "name": "Bolume",
+      "role": "audio mixer",
+      "executables": [
+        "Bolume.exe"
+      ],
+      "guidance": "Compare with existing panel mixer and hotkeys before adding another resident app.",
+      "verification": "Candidate only; compatibility not verified.",
+      "installedNames": [
+        "Bolume"
+      ]
+    },
+    {
+      "id": "lumatray",
+      "name": "LumaTray",
+      "role": "monitor brightness",
+      "executables": [
+        "LumaTray.exe"
+      ],
+      "guidance": "Check monitor, DDC/CI and HDR compatibility and existing controls before installing.",
+      "verification": "Candidate only; compatibility not verified.",
+      "installedNames": [
+        "LumaTray"
+      ]
+    }
+  ]
+}
